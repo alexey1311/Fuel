@@ -2,154 +2,158 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Автономный анализатор заправок с ML-аналитикой. Все данные хранятся на телефоне.">
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="icon" href="icons/icon-192.png">
-<title>Заправки</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Анализатор заправок</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="header">
-  <div class="header-inner">
-    <h1 class="large-title">Заправки</h1>
-    <button id="exportBtn" class="icon-btn" aria-label="Экспорт CSV">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-    </button>
+  <div class="header-row">
+    <h1>Заправки</h1>
+    <span class="ml-badge" title="Машинное обучение на устройстве">ML</span>
   </div>
 </header>
 
 <main id="main">
-  <!-- Обзор -->
+  <!-- ОБЗОР -->
   <section id="tab-overview" class="tab active">
-    <div id="statsGrid" class="stats-grid"></div>
-    <div class="card" id="ringCard">
-      <h2 class="card-title">Последний бак</h2>
-      <div class="ring-wrap">
-        <svg id="ringSvg" viewBox="0 0 120 120" width="150" height="150">
-          <circle class="ring-bg" cx="60" cy="60" r="52"/>
-          <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"/>
-        </svg>
-        <div class="ring-center">
-          <div id="ringValue" class="ring-value">—</div>
-          <div id="ringLabel" class="ring-label">л/100км</div>
-        </div>
+    <div class="stats-grid">
+      <div class="card stat">
+        <div class="stat-label">Средний расход</div>
+        <div class="stat-value" id="stat-avg">—</div>
+        <div class="stat-unit">л/100км</div>
       </div>
-      <div id="ringComment" class="ring-comment"></div>
+      <div class="card stat">
+        <div class="stat-label">Последний бак</div>
+        <div class="stat-value" id="stat-last">—</div>
+        <div class="stat-unit">л/100км</div>
+      </div>
+      <div class="card stat">
+        <div class="stat-label">Всего литров</div>
+        <div class="stat-value" id="stat-total-l">—</div>
+        <div class="stat-unit">л</div>
+      </div>
+      <div class="card stat">
+        <div class="stat-label">Всего км</div>
+        <div class="stat-value" id="stat-total-k">—</div>
+        <div class="stat-unit">км</div>
+      </div>
     </div>
+
+    <div class="card ring-card" id="ring-card">
+      <div class="ring" id="ring"><span id="ring-value">—</span></div>
+      <div class="ring-caption" id="ring-caption">Добавь две заправки, чтобы видеть, как едет машина</div>
+    </div>
+
     <div class="card">
-      <h2 class="card-title">Расход по бакам</h2>
-      <div id="chart" class="chart"></div>
-      <div id="chartTip" class="chart-tip hidden"></div>
+      <div class="card-title">Расход по бакам</div>
+      <div class="chart-wrap">
+        <div class="avg-line" id="avg-line" hidden></div>
+        <div class="chart" id="chart"></div>
+      </div>
+      <div class="chart-hint" id="chart-hint">Тап по столбцу — детали заправки</div>
     </div>
   </section>
 
-  <!-- История -->
+  <!-- ИСТОРИЯ -->
   <section id="tab-history" class="tab">
-    <div id="historyList" class="list"></div>
-    <div id="historyEmpty" class="empty hidden">Пока пусто. Нажмите «+», чтобы добавить первую заправку.</div>
+    <div class="card">
+      <div class="card-title">История заправок</div>
+      <ul class="history" id="history"></ul>
+      <div class="empty" id="history-empty">Пока пусто. Нажми «+», чтобы записать первую заправку.</div>
+    </div>
   </section>
 
-  <!-- Анализ -->
+  <!-- АНАЛИЗ -->
   <section id="tab-analysis" class="tab">
-    <div class="ml-badge" id="mlBadge">ML · модель обучена на 0 заправках</div>
-    <div id="insights" class="insights"></div>
-    <div id="insightsEmpty" class="empty hidden">Добавьте хотя бы 2–3 заправки — здесь появятся тренды, аномалии и прогнозы.</div>
+    <div id="insights"></div>
+    <div class="empty" id="insights-empty">Модель обучается на твоих заправках. Добавь хотя бы 3 — и появятся тренд, прогнозы и советы.</div>
   </section>
 
-  <!-- Настройки -->
+  <!-- НАСТРОЙКИ -->
   <section id="tab-settings" class="tab">
     <div class="card">
-      <h2 class="card-title">Автомобиль</h2>
-      <div class="field">
-        <label for="tankVolume">Объём бака, л</label>
-        <input type="number" id="tankVolume" inputmode="decimal" min="1" step="0.1" value="50">
+      <div class="card-title">Машина</div>
+      <label class="field">
+        <span>Объём бака, л</span>
+        <input type="text" inputmode="decimal" id="set-tank" placeholder="напр. 50" enterkeyhint="done">
+      </label>
+      <p class="hint">Нужен для прогноза запаса хода на полном баке.</p>
+    </div>
+    <div class="card">
+      <div class="card-title">Данные</div>
+      <div class="storage-line" id="storage-line">Хранилище: проверяется…</div>
+      <div class="btn-row">
+        <button type="button" class="btn" id="btn-backup">Сохранить копию</button>
+        <button type="button" class="btn" id="btn-restore">Восстановить</button>
+        <button type="button" class="btn" id="btn-csv">Экспорт CSV</button>
+      </div>
+      <input type="file" id="file-restore" accept=".json,application/json" hidden>
+      <p class="hint" id="backup-hint">Копию стоит сохранять раз в пару недель — она спасёт данные, если браузер почистит хранилище.</p>
+      <div class="danger-zone">
+        <button type="button" class="btn btn-danger" id="btn-clear">Удалить все данные</button>
       </div>
     </div>
     <div class="card">
-      <h2 class="card-title">Резервные копии</h2>
-      <p class="hint">Данные хранятся только на этом устройстве. Сохраняйте копию, чтобы не потерять их при очистке браузера.</p>
-      <button id="backupBtn" class="btn secondary">Сохранить копию</button>
-      <button id="restoreBtn" class="btn secondary">Восстановить копию</button>
-      <input type="file" id="restoreFile" accept=".json,application/json" class="hidden">
-      <p id="backupHint" class="hint subtle"></p>
+      <div class="card-title">О приложении</div>
+      <p class="hint">Все данные хранятся только на твоём телефоне. ML-анализ работает локально, без интернета и серверов. Версия <span id="ver-text">7.0.0</span>.</p>
     </div>
-    <div class="card">
-      <h2 class="card-title">Данные</h2>
-      <button id="csvBtn" class="btn secondary">Экспорт в CSV (Excel)</button>
-    </div>
-    <p class="version" id="versionLabel"></p>
   </section>
 </main>
 
+<button id="fab" aria-label="Добавить заправку">+</button>
 
-<!-- Таб-бар -->
 <nav class="tabbar">
-  <button class="tabbar-btn active" data-tab="overview" aria-label="Обзор">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l9-9 9 9"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
-    <span>Обзор</span>
-  </button>
-  <button class="tabbar-btn" data-tab="history" aria-label="История">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-    <span>История</span>
-  </button>
-  <button class="tabbar-btn" data-tab="analysis" aria-label="Анализ">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
-    <span>Анализ</span>
-  </button>
-  <button class="tabbar-btn" data-tab="settings" aria-label="Настройки">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-    <span>Настройки</span>
-  </button>
+  <button type="button" class="tab-btn active" data-tab="overview"><span class="tb-ico">📊</span><span>Обзор</span></button>
+  <button type="button" class="tab-btn" data-tab="history"><span class="tb-ico">🗒</span><span>История</span></button>
+  <button type="button" class="tab-btn" data-tab="analysis"><span class="tb-ico">🧠</span><span>Анализ</span></button>
+  <button type="button" class="tab-btn" data-tab="settings"><span class="tb-ico">⚙️</span><span>Настройки</span></button>
 </nav>
 
-<!-- Кнопка добавления -->
-<button id="fab" class="fab" aria-label="Добавить заправку">
-  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-</button>
-
-<!-- Шторка ввода -->
-<div id="sheetOverlay" class="sheet-overlay hidden"></div>
-<div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-label="Новая заправка">
-  <div class="sheet-grab"></div>
-  <h2 class="sheet-title">Новая заправка</h2>
-  <form id="addForm">
-    <div class="field">
-      <label for="fDate">Дата</label>
-      <input type="date" id="fDate" required>
-    </div>
-    <div class="row">
-      <div class="field half">
-        <label for="fLiters">Литров залил</label>
-        <input type="number" id="fLiters" inputmode="decimal" min="0.01" step="0.01" placeholder="напр. 42,5" required>
-      </div>
-      <div class="field half">
-        <label for="fKm">Проехал, км</label>
-        <input type="number" id="fKm" inputmode="decimal" min="0.01" step="0.1" placeholder="напр. 510" required>
-      </div>
-    </div>
-    <div class="row">
-      <div class="field half">
-        <label for="fFuel">Топливо</label>
-        <select id="fFuel">
-          <option>АИ-92</option><option selected>АИ-95</option><option>АИ-98</option><option>ДТ</option><option>Газ</option>
-        </select>
-      </div>
-      <div class="field half">
-        <label for="fStation">АЗС</label>
-        <input type="text" id="fStation" placeholder="необязательно">
-      </div>
-    </div>
-    <button type="submit" class="btn primary big">Добавить заправку</button>
+<div class="overlay" id="overlay" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Новая заправка">
+  <div class="grabber"></div>
+  <div class="sheet-head">
+    <h2>Новая заправка</h2>
+    <button type="button" class="close-btn" id="sheet-close" aria-label="Закрыть">✕</button>
+  </div>
+  <form id="add-form" novalidate>
+    <label class="field">
+      <span>Сколько залил литров</span>
+      <input type="text" inputmode="decimal" id="f-liters" placeholder="напр. 42,5" enterkeyhint="next" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Сколько проехал, км</span>
+      <input type="text" inputmode="decimal" id="f-km" placeholder="напр. 510" enterkeyhint="done" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Дата</span>
+      <input type="date" id="f-date" enterkeyhint="done">
+    </label>
+    <label class="field">
+      <span>Топливо</span>
+      <select id="f-fuel">
+        <option value="">Не указано</option>
+        <option>АИ-92</option><option>АИ-95</option><option>АИ-98</option><option>АИ-100</option>
+        <option>ДТ</option><option>Газ</option><option>Другое</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>АЗС (необязательно)</span>
+      <input type="text" id="f-station" placeholder="напр. Лукойл" enterkeyhint="done" autocomplete="off">
+    </label>
+    <div class="preview" id="preview" hidden></div>
+    <button type="submit" class="btn btn-primary" id="save-btn">Сохранить</button>
   </form>
 </div>
 
-<div id="toast" class="toast hidden"></div>
-
+<div class="toast" id="toast" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,61 +1,45 @@
-/* fuel-analyzer service worker */
-'use strict';
-var CACHE_NAME = 'fuel-analyzer-v7';
-var PRECACHE = [
+/* Сервис-воркер: мгновенный старт из кэша + фоновое обновление файлов */
+const CACHE = 'fuel-analyzer-v7';
+const ASSETS = [
   './',
-  './index.html',
-  './style.css',
-  './app.js',
-  './manifest.json',
-  './app-version.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
+  'index.html',
+  'style.css',
+  'app.js',
+  'app-version.json',
+  'manifest.json',
+  'icon-192.png',
+  'icon-512.png'
 ];
 
-self.addEventListener('install', function (e) {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then(function (cache) {
-      return cache.addAll(PRECACHE);
-    }).then(function () {
-      return self.skipWaiting();
-    })
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())
   );
 });
 
-self.addEventListener('activate', function (e) {
-  e.waitUntil(
-    caches.keys().then(function (keys) {
-      return Promise.all(
-        keys.filter(function (k) { return k !== CACHE_NAME; })
-            .map(function (k) { return caches.delete(k); })
-      );
-    }).then(function () {
-      return self.clients.claim();
-    })
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
-// Network-first: свежие файлы при наличии сети, кэш — как запасной вариант
-self.addEventListener('fetch', function (e) {
-  if (e.request.method !== 'GET') return;
-  var url = new URL(e.request.url);
-  if (url.origin !== location.origin) return;
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
 
-  e.respondWith(
-    fetch(e.request)
-      .then(function (resp) {
-        if (resp && resp.ok) {
-          var clone = resp.clone();
-          caches.open(CACHE_NAME).then(function (cache) {
-            cache.put(e.request, clone);
-          });
-        }
-        return resp;
-      })
-      .catch(function () {
-        return caches.match(e.request, { ignoreSearch: true }).then(function (cached) {
-          return cached || caches.match('./index.html');
-        });
-      })
+  /* stale-while-revalidate: мгновенно из кэша, свежая версия тянется фоном */
+  event.respondWith(
+    caches.open(CACHE).then(async cache => {
+      const cached = await cache.match(req, { ignoreSearch: false });
+      const fetching = fetch(req).then(res => {
+        if (res && res.ok) cache.put(req, res.clone());
+        return res;
+      }).catch(() => null);
+      return cached || fetching;
+    })
   );
 });
