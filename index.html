@@ -2,75 +2,127 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0f172a">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <title>Анализатор заправок</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="app">
-  <header>
-    <h1>⛽ Анализатор заправок</h1>
-    <p class="subtitle">Расход, стоимость км и статистика</p>
+  <header class="nav-header">
+    <div class="nav-title-group">
+      <h1 class="large-title">Заправки</h1>
+      <p class="nav-subtitle" id="subtitle">Анализ расхода топлива</p>
+    </div>
+    <button class="icon-btn" id="exportBtn" aria-label="Экспорт CSV">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+    </button>
   </header>
 
-  <section class="stats-grid" id="statsGrid">
-    <div class="stat-card"><div class="stat-label">Средний расход</div><div class="stat-value" id="avgL100">—</div><div class="stat-unit">л/100 км</div></div>
-    <div class="stat-card"><div class="stat-label">Стоимость км</div><div class="stat-value" id="costKm">—</div><div class="stat-unit">₽/км</div></div>
-    <div class="stat-card"><div class="stat-label">Последний бак</div><div class="stat-value" id="lastL100">—</div><div class="stat-unit">л/100 км</div></div>
-    <div class="stat-card"><div class="stat-label">Лучший бак</div><div class="stat-value" id="bestL100">—</div><div class="stat-unit">л/100 км</div></div>
-    <div class="stat-card"><div class="stat-label">Потрачено всего</div><div class="stat-value" id="totalSpent">—</div><div class="stat-unit">₽</div></div>
-    <div class="stat-card"><div class="stat-label">Учтён пробег</div><div class="stat-value" id="totalKm">—</div><div class="stat-unit">км</div></div>
-  </section>
-
-  <section class="card">
-    <h2>График расхода</h2>
-    <div id="chartWrap" class="chart-wrap"><p class="hint">График появится после второй заправки «до полного»</p></div>
-  </section>
-
-  <section class="card">
-    <h2>Новая заправка</h2>
-    <form id="fillForm">
-      <div class="row2">
-        <label>Дата<input type="date" id="fDate" required></label>
-        <label>Одометр, км<input type="number" id="fOdo" step="1" min="0" required placeholder="напр. 45230"></label>
+  <main class="content">
+    <!-- Новая заправка -->
+    <section class="card" id="formCard">
+      <div class="card-head">
+        <span class="card-emoji">⛽️</span>
+        <h2 class="card-title">Новая заправка</h2>
       </div>
-      <div class="row2">
-        <label>Литров<input type="number" id="fLiters" step="0.01" min="0.1" required placeholder="напр. 42.5"></label>
-        <label>Цена, ₽/л<input type="number" id="fPrice" step="0.01" min="0.1" required placeholder="напр. 62.40"></label>
+      <div class="field">
+        <label for="liters">Литров залил</label>
+        <div class="input-wrap">
+          <input type="number" inputmode="decimal" step="0.1" min="0.1" id="liters" placeholder="42,5">
+          <span class="unit">л</span>
+        </div>
       </div>
-      <div class="row2">
-        <label>Топливо
-          <select id="fFuel">
-            <option value="АИ-92">АИ-92</option>
-            <option value="АИ-95" selected>АИ-95</option>
-            <option value="АИ-98">АИ-98</option>
-            <option value="АИ-100">АИ-100</option>
-            <option value="ДТ">ДТ</option>
-            <option value="Газ">Газ</option>
-          </select>
-        </label>
-        <label>АЗС (необяз.)<input type="text" id="fStation" placeholder="напр. Лукойл"></label>
+      <div class="field">
+        <label for="km">Проехал с прошлой заправки</label>
+        <div class="input-wrap">
+          <input type="number" inputmode="decimal" step="1" min="1" id="km" placeholder="510">
+          <span class="unit">км</span>
+        </div>
       </div>
-      <label class="checkbox"><input type="checkbox" id="fFull" checked> Заправка до полного бака</label>
-      <button type="submit" class="btn-primary">Добавить заправку</button>
-    </form>
-  </section>
+      <button class="primary-btn" id="addBtn">
+        <span class="btn-label">Добавить заправку</span>
+        <span class="btn-loader" id="btnLoader"></span>
+      </button>
+      <p class="hint">Первые цифры — уже после первой записи: расход считается по каждому баку отдельно.</p>
+    </section>
 
-  <section class="card">
-    <h2>История</h2>
-    <div id="historyList" class="history"><p class="hint">Заправок пока нет</p></div>
-    <div class="actions">
-      <button id="exportBtn" class="btn-ghost">Экспорт CSV</button>
-      <button id="clearBtn" class="btn-ghost danger">Очистить всё</button>
-    </div>
-  </section>
+    <!-- Результат последней заправки -->
+    <section class="card result-card hidden" id="resultCard">
+      <div class="result-ring">
+        <svg viewBox="0 0 120 120">
+          <circle class="ring-bg" cx="60" cy="60" r="52"/>
+          <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"/>
+        </svg>
+        <div class="ring-center">
+          <span class="ring-value" id="lastCons">—</span>
+          <span class="ring-label">л/100 км</span>
+        </div>
+      </div>
+      <p class="result-caption" id="resultCaption">Последний бак</p>
+    </section>
 
-  <footer><p>Данные хранятся только на вашем устройстве</p></footer>
-</div>
-<script src="app.js"></script>
+    <!-- Статистика -->
+    <section class="card">
+      <div class="card-head">
+        <span class="card-emoji">📊</span>
+        <h2 class="card-title">Статистика</h2>
+      </div>
+      <div class="stats-grid">
+        <div class="stat">
+          <span class="stat-value" id="stAvg">—</span>
+          <span class="stat-label">Средний расход</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value" id="stBest">—</span>
+          <span class="stat-label">Лучший бак</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value" id="stLiters">0</span>
+          <span class="stat-label">Литров всего</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value" id="stKm">0</span>
+          <span class="stat-label">Километров</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- График -->
+    <section class="card" id="chartCard">
+      <div class="card-head">
+        <span class="card-emoji">📈</span>
+        <h2 class="card-title">Расход по бакам</h2>
+      </div>
+      <div class="chart" id="chart"></div>
+      <div class="chart-avg-row" id="avgRow">
+        <span class="avg-dot"></span>
+        <span class="avg-text">Средний: <b id="avgChartVal">—</b> л/100 км</span>
+      </div>
+    </section>
+
+    <!-- История -->
+    <section class="card">
+      <div class="card-head">
+        <span class="card-emoji">🧾</span>
+        <h2 class="card-title">История</h2>
+        <button class="clear-btn hidden" id="clearBtn">Очистить всё</button>
+      </div>
+      <ul class="history" id="history"></ul>
+      <div class="empty" id="empty">
+        <div class="empty-icon">🛢️</div>
+        <p class="empty-title">Пока пусто</p>
+        <p class="empty-text">Добавь первую заправку — и здесь появится история с расходом каждого бака.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
 </body>
 </html>

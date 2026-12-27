@@ -1,138 +1,251 @@
-const $ = (id) => document.getElementById(id);
-const KEY = 'fuelAnalyzer_v1';
+'use strict';
+
+const LS_KEY = 'fuel_records_v2';
 let records = [];
 
-document.addEventListener('DOMContentLoaded', () => {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(()=>{});
+// ---------- Хранилище ----------
+function load() {
+  try { records = JSON.parse(localStorage.getItem(LS_KEY)) || []; }
+  catch { records = []; }
+  records.sort((a, b) => a.date - b.date);
+}
+function save() { localStorage.setItem(LS_KEY, JSON.stringify(records)); }
+
+// ---------- Утилиты ----------
+const fmt = (n, d = 1) => Number(n).toFixed(d).replace('.', ',');
+const $ = id => document.getElementById(id);
+
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// Анимированный счётчик
+function animateNumber(el, from, to, decimals = 1, suffix = '') {
+  const start = performance.now();
+  const dur = 700;
+  function frame(now) {
+    const p = Math.min((now - start) / dur, 1);
+    const ease = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(from + (to - from) * ease, decimals) + suffix;
+    if (p < 1) requestAnimationFrame(frame);
   }
-  const saved = localStorage.getItem(KEY);
-  if (saved) { try { records = JSON.parse(saved); } catch(e) { records = []; } }
-  $('fDate').value = new Date().toISOString().slice(0,10);
-  $('fillForm').addEventListener('submit', onSubmit);
-  $('exportBtn').addEventListener('click', exportCSV);
-  $('clearBtn').addEventListener('click', clearAll);
-  render();
+  requestAnimationFrame(frame);
+}
+
+// ---------- Добавление ----------
+$('addBtn').addEventListener('click', () => {
+  const liters = parseFloat($('liters').value.replace(',', '.'));
+  const km = parseFloat($('km').value.replace(',', '.'));
+
+  if (!liters || liters <= 0) { toast('Укажи литры 🛢️'); shake($('liters').closest('.input-wrap')); return; }
+  if (!km || km <= 0) { toast('Укажи километры 🛣️'); shake($('km').closest('.input-wrap')); return; }
+
+  const cons = (liters / km) * 100;
+
+  records.push({ id: Date.now(), date: Date.now(), liters, km, cons });
+  save();
+
+  // сброс формы
+  $('liters').value = '';
+  $('km').value = '';
+
+  // анимация кнопки
+  const btn = $('addBtn');
+  btn.classList.add('loading');
+  setTimeout(() => btn.classList.remove('loading'), 500);
+
+  render(true);
+  toast(`Заправка: ${fmt(cons)} л/100 км ✅`);
 });
 
-function save(){ localStorage.setItem(KEY, JSON.stringify(records)); }
-
-function onSubmit(e){
-  e.preventDefault();
-  const rec = {
-    date: $('fDate').value,
-    odo: parseFloat($('fOdo').value),
-    liters: parseFloat($('fLiters').value),
-    price: parseFloat($('fPrice').value),
-    fuel: $('fFuel').value,
-    station: $('fStation').value.trim(),
-    full: $('fFull').checked
-  };
-  if (records.some(r => r.date === rec.date && r.odo === rec.odo)) {
-    alert('Заправка с такой датой и одометром уже есть');
-    return;
-  }
-  records.push(rec);
-  records.sort((a,b) => a.odo - b.odo || a.date.localeCompare(b.date));
-  save();
-  e.target.reset();
-  $('fDate').value = new Date().toISOString().slice(0,10);
-  $('fFull').checked = true;
-  render();
-}
-
-function calcStats(){
-  const fulls = [];
-  let pending = 0;
-  for (const r of records) {
-    pending += r.liters;
-    if (r.full) fulls.push({...r, litersTotal: pending, pendingLiters: 0});
-    else fulls.push({...r, litersTotal: null, pendingLiters: pending});
-  }
-  // пересчёт pending корректно: литры копятся от последней полной к следующей полной
-  const tanks = [];
-  let acc = 0, startRec = null;
-  for (const r of records) {
-    acc += r.liters;
-    if (!startRec) startRec = r;
-    if (r.full) {
-      const km = r.odo - startRec.odo;
-      if (km > 0) tanks.push({ from: startRec, to: r, km, liters: acc, l100: acc / km * 100, cost: acc * r.price });
-      acc = 0; startRec = null;
-    }
-  }
-  const avg = tanks.length ? tanks.reduce((s,t)=>s+t.l100,0)/tanks.length : null;
-  const best = tanks.length ? Math.min(...tanks.map(t=>t.l100)) : null;
-  const totalSpent = records.reduce((s,r)=>s + r.liters*r.price, 0);
-  const totalKm = records.length > 1 ? records[records.length-1].odo - records[0].odo : 0;
-  const costKm = (avg != null && records[0]) ? avg/100 * (records.reduce((s,r)=>s+r.liters*r.price,0) / Math.max(records.reduce((s,r)=>s+r.liters,0),0.01)) : null;
-  const last = tanks.length ? tanks[tanks.length-1].l100 : null;
-  return { tanks, avg, best, last, totalSpent, totalKm, costKm };
-}
-
-function fmt(n, d=1){ return n == null ? '—' : n.toFixed(d); }
-
-function render(){
-  const s = calcStats();
-  $('avgL100').textContent = fmt(s.avg);
-  $('lastL100').textContent = fmt(s.last);
-  $('bestL100').textContent = fmt(s.best);
-  $('totalSpent').textContent = s.totalSpent ? Math.round(s.totalSpent).toLocaleString('ru-RU') : '—';
-  $('totalKm').textContent = s.totalKm ? s.totalKm.toLocaleString('ru-RU') : '—';
-  $('costKm').textContent = s.costKm != null ? s.costKm.toFixed(2) : '—';
-
-  const chart = $('chartWrap');
-  if (!s.tanks.length) {
-    chart.innerHTML = '<p class="hint">График появится после второй заправки «до полного»</p>';
-  } else {
-    const maxL = Math.max(...s.tanks.map(t=>t.l100));
-    chart.innerHTML = s.tanks.map((t,i) => `
-      <div class="bar-row">
-        <span class="lbl">#${i+1}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${(t.l100/maxL*100).toFixed(1)}%"></div></div>
-        <span class="val">${t.l100.toFixed(1)} л</span>
-      </div>`).join('') +
-      (s.avg ? `<div class="bar-avg">среднее: ${s.avg.toFixed(1)} л/100 км</div>` : '');
-  }
-
-  const hist = $('historyList');
-  if (!records.length) hist.innerHTML = '<p class="hint">Заправок пока нет</p>';
-  else hist.innerHTML = records.slice().reverse().map((r,i) => {
-    const idx = records.length - 1 - i;
-    const cost = (r.liters * r.price).toFixed(0);
-    const badge = r.full ? '<span class="badge">полный</span>' : '';
-    return `<div class="record">
-      <div class="main">
-        <div class="top">${r.fuel} · ${r.liters} л × ${r.price} ₽ = ${cost} ₽ ${badge}</div>
-        <div class="sub">${r.date} · одометр ${r.odo.toLocaleString('ru-RU')} км${r.station ? ' · ' + r.station : ''}</div>
-      </div>
-      <button class="del" data-i="${idx}" title="Удалить">✕</button>
-    </div>`;
-  }).join('');
-  hist.querySelectorAll('.del').forEach(btn =>
-    btn.addEventListener('click', () => {
-      records.splice(parseInt(btn.dataset.i), 1);
-      save(); render();
-    })
+function shake(el) {
+  el.animate(
+    [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(0)' }],
+    { duration: 320 }
   );
 }
 
-function exportCSV(){
-  if (!records.length) { alert('Нет данных для экспорта'); return; }
-  let csv = '\ufeffДата;Одометр,км;Литры;Цена ₽/л;Стоимость ₽;Топливо;АЗС;До полного\n';
-  for (const r of records) {
-    csv += [r.date, r.odo, r.liters, r.price, (r.liters*r.price).toFixed(2), r.fuel, r.station || '', r.full ? 'да' : 'нет'].join(';') + '\n';
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
-  a.download = 'zapravki.csv';
-  a.click();
+// ---------- Рендер ----------
+function render(pop = false) {
+  renderStats();
+  renderResult(pop);
+  renderChart();
+  renderHistory();
 }
 
-function clearAll(){
-  if (!records.length) return;
-  if (confirm('Удалить все заправки безвозвратно?')) {
-    records = [];
-    save(); render();
+function renderStats() {
+  if (!records.length) {
+    $('stAvg').textContent = '—';
+    $('stBest').textContent = '—';
+    animateNumber($('stLiters'), parseFloat($('stLiters').textContent.replace(',', '.')) || 0, 0, 1);
+    animateNumber($('stKm'), parseFloat($('stKm').textContent.replace(',', '.')) || 0, 0, 0);
+    return;
   }
+  const avg = records.reduce((s, r) => s + r.cons, 0) / records.length;
+  const best = Math.min(...records.map(r => r.cons));
+  const liters = records.reduce((s, r) => s + r.liters, 0);
+  const km = records.reduce((s, r) => s + r.km, 0);
+
+  animateNumber($('stAvg'), parseFloat(($('stAvg').textContent.replace(' л', '') || '0').replace(',', '.')) || 0, avg, 1);
+  $('stBest').textContent = fmt(best) + ' л';
+  animateNumber($('stLiters'), parseFloat(($('stLiters').textContent.replace(' л', '')) || '0'.replace(',', '.')) || 0, liters, 1);
+  animateNumber($('stKm'), parseInt(($('stKm').textContent.replace(' км', '') || '0').replace(/\s/g, '')) || 0, km, 0);
+
+  $('stAvg').textContent = fmt(avg) + ' л';
+  $('stBest').textContent = fmt(best) + ' л';
+  $('stLiters').textContent = fmt(liters, 1) + ' л';
+  $('stKm').textContent = km.toLocaleString('ru-RU') + ' км';
+}
+
+function renderResult(pop) {
+  const card = $('resultCard');
+  if (!records.length) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+
+  const last = records[records.length - 1];
+  const avg = records.reduce((s, r) => s + r.cons, 0) / records.length;
+
+  $('lastCons').textContent = fmt(last.cons);
+  const ring = $('ringFg');
+  const C = 2 * Math.PI * 52;
+  const ratio = Math.min(last.cons / (avg * 1.6 || 12), 1);
+  ring.style.strokeDashoffset = C * (1 - ratio);
+  ring.className = 'ring-fg ' + (last.cons <= avg ? 'good' : 'bad');
+
+  const diff = ((last.cons - avg) / avg) * 100;
+  $('resultCaption').textContent =
+    Math.abs(diff) < 2 ? 'На уровне среднего' :
+    diff < 0 ? `${fmt(Math.abs(diff))}% экономнее среднего 🍃` :
+    `${fmt(diff)}% больше среднего`;
+
+  if (pop) {
+    card.classList.remove('pop');
+    void card.offsetWidth;
+    card.classList.add('pop');
+  }
+}
+
+function renderChart() {
+  const chart = $('chart');
+  chart.innerHTML = '';
+  if (!records.length) {
+    $('chartCard').classList.add('hidden');
+    return;
+  }
+  $('chartCard').classList.remove('hidden');
+
+  const shown = records.slice(-14);
+  const max = Math.max(...shown.map(r => r.cons));
+  const avg = records.reduce((s, r) => s + r.cons, 0) / records.length;
+
+  shown.forEach((r, i) => {
+    const col = document.createElement('div');
+    col.className = 'bar-col' + (r.id === records[records.length - 1].id ? ' selected' : '');
+    col.style.animationDelay = (i * 0.04) + 's';
+
+    const num = document.createElement('span');
+    num.className = 'bar-num';
+    num.textContent = fmt(r.cons);
+
+    const bar = document.createElement('div');
+    bar.className = 'bar' + (r.cons <= avg ? ' good' : r.cons > avg * 1.25 ? ' bad' : '');
+    const h = Math.max((r.cons / max) * 100, 8);
+    requestAnimationFrame(() => { bar.style.height = h + '%'; });
+    bar.style.height = '0%';
+
+    col.appendChild(num);
+    col.appendChild(bar);
+    col.title = `${new Date(r.date).toLocaleDateString('ru-RU')}: ${fmt(r.liters)} л / ${fmt(r.km, 0)} км`;
+    chart.appendChild(col);
+  });
+
+  $('avgChartVal').textContent = fmt(avg);
+}
+
+function renderHistory() {
+  const list = $('history');
+  const empty = $('empty');
+  const clear = $('clearBtn');
+  list.innerHTML = '';
+
+  if (!records.length) {
+    empty.classList.remove('hidden');
+    clear.classList.add('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+  clear.classList.remove('hidden');
+
+  const avg = records.reduce((s, r) => s + r.cons, 0) / records.length;
+
+  [...records].reverse().forEach((r, i) => {
+    const li = document.createElement('li');
+    li.style.animationDelay = (i * 0.035) + 's';
+
+    const d = new Date(r.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+
+    li.innerHTML = `
+      <div class="row-icon">⛽️</div>
+      <div class="row-main">
+        <div class="row-title">${d}</div>
+        <div class="row-sub">${fmt(r.liters)} л · ${fmt(r.km, 0)} км</div>
+      </div>
+      <div class="row-cons ${r.cons <= avg ? 'good' : 'bad'}">
+        ${fmt(r.cons)}
+        <span class="row-unit">л/100 км</span>
+      </div>
+      <button class="row-del" aria-label="Удалить">✕</button>`;
+
+    li.querySelector('.row-del').addEventListener('click', () => {
+      li.classList.add('removing');
+      setTimeout(() => {
+        records = records.filter(x => x.id !== r.id);
+        save();
+        render();
+        toast('Запись удалена');
+      }, 280);
+    });
+
+    list.appendChild(li);
+  });
+}
+
+// ---------- Очистка ----------
+$('clearBtn').addEventListener('click', () => {
+  if (!confirm('Удалить все заправки? Действие необратимо.')) return;
+  records = [];
+  save();
+  render();
+  toast('История очищена');
+});
+
+// ---------- Экспорт CSV ----------
+$('exportBtn').addEventListener('click', () => {
+  if (!records.length) { toast('Пока нечего экспортировать'); return; }
+  const rows = [['Дата', 'Литры', 'Километры', 'Расход л/100км']];
+  records.forEach(r => rows.push([
+    new Date(r.date).toLocaleDateString('ru-RU'),
+    r.liters, r.km, r.cons.toFixed(2)
+  ]));
+  const csv = '\uFEFF' + rows.map(r => r.join(';')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'fuel-' + new Date().toISOString().slice(0, 10) + '.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('CSV сохранён 📁');
+});
+
+// ---------- Старт ----------
+load();
+render();
+
+// Регистрация сервис-воркера
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
