@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Анализатор заправок</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>⛽ Анализатор заправок</h1>
+    <p class="subtitle">Расход, стоимость км и статистика</p>
+  </header>
+
+  <section class="stats-grid" id="statsGrid">
+    <div class="stat-card"><div class="stat-label">Средний расход</div><div class="stat-value" id="avgL100">—</div><div class="stat-unit">л/100 км</div></div>
+    <div class="stat-card"><div class="stat-label">Стоимость км</div><div class="stat-value" id="costKm">—</div><div class="stat-unit">₽/км</div></div>
+    <div class="stat-card"><div class="stat-label">Последний бак</div><div class="stat-value" id="lastL100">—</div><div class="stat-unit">л/100 км</div></div>
+    <div class="stat-card"><div class="stat-label">Лучший бак</div><div class="stat-value" id="bestL100">—</div><div class="stat-unit">л/100 км</div></div>
+    <div class="stat-card"><div class="stat-label">Потрачено всего</div><div class="stat-value" id="totalSpent">—</div><div class="stat-unit">₽</div></div>
+    <div class="stat-card"><div class="stat-label">Учтён пробег</div><div class="stat-value" id="totalKm">—</div><div class="stat-unit">км</div></div>
+  </section>
+
+  <section class="card">
+    <h2>График расхода</h2>
+    <div id="chartWrap" class="chart-wrap"><p class="hint">График появится после второй заправки «до полного»</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Новая заправка</h2>
+    <form id="fillForm">
+      <div class="row2">
+        <label>Дата<input type="date" id="fDate" required></label>
+        <label>Одометр, км<input type="number" id="fOdo" step="1" min="0" required placeholder="напр. 45230"></label>
+      </div>
+      <div class="row2">
+        <label>Литров<input type="number" id="fLiters" step="0.01" min="0.1" required placeholder="напр. 42.5"></label>
+        <label>Цена, ₽/л<input type="number" id="fPrice" step="0.01" min="0.1" required placeholder="напр. 62.40"></label>
+      </div>
+      <div class="row2">
+        <label>Топливо
+          <select id="fFuel">
+            <option value="АИ-92">АИ-92</option>
+            <option value="АИ-95" selected>АИ-95</option>
+            <option value="АИ-98">АИ-98</option>
+            <option value="АИ-100">АИ-100</option>
+            <option value="ДТ">ДТ</option>
+            <option value="Газ">Газ</option>
+          </select>
+        </label>
+        <label>АЗС (необяз.)<input type="text" id="fStation" placeholder="напр. Лукойл"></label>
+      </div>
+      <label class="checkbox"><input type="checkbox" id="fFull" checked> Заправка до полного бака</label>
+      <button type="submit" class="btn-primary">Добавить заправку</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>История</h2>
+    <div id="historyList" class="history"><p class="hint">Заправок пока нет</p></div>
+    <div class="actions">
+      <button id="exportBtn" class="btn-ghost">Экспорт CSV</button>
+      <button id="clearBtn" class="btn-ghost danger">Очистить всё</button>
+    </div>
+  </section>
+
+  <footer><p>Данные хранятся только на вашем устройстве</p></footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
