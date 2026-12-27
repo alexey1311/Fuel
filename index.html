@@ -1,141 +1,123 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"/>
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)"/>
-<meta name="apple-mobile-web-app-capable" content="yes"/>
-<meta name="mobile-web-app-capable" content="yes"/>
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-<meta name="apple-mobile-web-app-title" content="Заправки"/>
-<link rel="manifest" href="manifest.json"/>
-<link rel="apple-touch-icon" href="icon-192.png"/>
-<link rel="icon" href="icon-192.png"/>
-<title>Заправки — AI-аналитика</title>
-<link rel="stylesheet" href="style.css"/>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<title>Заправки — анализатор</title>
 </head>
 <body>
-<div class="app">
 
-  <header class="header">
-    <div class="header-top">
-      <h1>Заправки</h1>
-      <div class="header-actions">
-        <button id="btn-export" class="icon-btn" title="Экспорт CSV" aria-label="Экспорт CSV">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-        </button>
-        <button id="btn-import" class="icon-btn" title="Восстановить копию" aria-label="Восстановить копию">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/></svg>
-        </button>
-      </div>
+<header class="app-header">
+  <h1 id="page-title">Обзор</h1>
+  <p class="subtitle" id="page-sub">Расход и статистика</p>
+</header>
+
+<main id="main">
+
+  <!-- Обзор -->
+  <section id="view-home" class="view active">
+    <div class="stat-grid">
+      <div class="stat-card"><div class="num" id="stat-avg">—</div><div class="lbl">Средний расход, л/100км</div></div>
+      <div class="stat-card"><div class="num" id="stat-last">—</div><div class="lbl">Последний бак</div></div>
+      <div class="stat-card"><div class="num" id="stat-best">—</div><div class="lbl">Лучший бак</div></div>
+      <div class="stat-card"><div class="num" id="stat-km">—</div><div class="lbl">Всего км учтено</div></div>
     </div>
-    <p class="subtitle">AI-аналитика расхода · данные только на вашем телефоне</p>
-  </header>
 
-  <main id="main">
-
-    <section id="empty-state" class="card empty-state" hidden>
-      <div class="empty-icon">⛽</div>
-      <h2>Добавьте первую заправку</h2>
-      <p>Укажите, сколько литров залили и сколько километров проехали. Уже с 3 записей AI начнёт анализ, а с 5 — найдёт аномалии и тренды.</p>
-      <button class="btn-primary" id="btn-empty-add">Добавить заправку</button>
-    </section>
-
-    <section id="stats" class="stats-grid" hidden>
-      <div class="stat-card"><div class="stat-label">Средний расход</div><div class="stat-value"><span id="st-avg">—</span><span class="unit">л/100км</span></div></div>
-      <div class="stat-card"><div class="stat-label">Последний бак</div><div class="stat-value"><span id="st-last">—</span><span class="unit">л/100км</span></div></div>
-      <div class="stat-card"><div class="stat-label">Лучший бак</div><div class="stat-value"><span id="st-best">—</span><span class="unit">л/100км</span></div></div>
-      <div class="stat-card"><div class="stat-label">Всего пройдено</div><div class="stat-value"><span id="st-km">—</span><span class="unit">км</span></div></div>
-    </section>
-
-    <section id="insights-card" class="card insights-card" hidden>
-      <div class="card-head">
-        <h2>AI-аналитика</h2>
-        <span class="ai-badge">ML</span>
+    <div class="card ring-card">
+      <svg viewBox="0 0 120 120" class="ring">
+        <circle class="ring-bg" cx="60" cy="60" r="48"/>
+        <circle class="ring-fg" id="ring-fg" cx="60" cy="60" r="48"/>
+      </svg>
+      <div class="ring-info">
+        <div class="ring-num" id="ring-num">—</div>
+        <div class="ring-label" id="ring-label">Последний бак</div>
       </div>
-      <ul id="insights-list" class="insights-list"></ul>
-      <p class="insights-note" id="insights-note"></p>
-    </section>
+      <div class="ring-verdict" id="ring-verdict"></div>
+    </div>
 
-    <section id="forecast-card" class="card forecast-card" hidden>
-      <div class="card-head"><h2>Прогноз</h2></div>
-      <div class="forecast-body">
-        <div class="ring-wrap">
-          <svg class="ring" viewBox="0 0 120 120">
-            <circle class="ring-bg" cx="60" cy="60" r="50"/>
-            <circle class="ring-fg" id="ring-fg" cx="60" cy="60" r="50"/>
-          </svg>
-          <div class="ring-center"><div class="ring-value" id="ring-value">—</div><div class="ring-label">последний бак</div></div>
-        </div>
-        <ul class="forecast-list" id="forecast-list"></ul>
-      </div>
-    </section>
+    <div class="card">
+      <h2>Расход по бакам</h2>
+      <div class="chart" id="chart"></div>
+      <p class="hint">Нажми на столбец — покажу детали заправки</p>
+    </div>
+  </section>
 
-    <section id="chart-card" class="card chart-card" hidden>
-      <div class="card-head"><h2>Расход по бакам</h2><span class="chart-legend"><i class="dot dot-good"></i>экономно <i class="dot dot-bad"></i>дорогой бак</span></div>
-      <div id="chart" class="chart"></div>
-    </section>
+  <!-- История -->
+  <section id="view-history" class="view">
+    <div id="history-list"></div>
+  </section>
 
-    <section id="history-card" class="card history-card" hidden>
-      <div class="card-head"><h2>История</h2><span class="count-badge" id="history-count">0</span></div>
-      <ul id="history" class="history-list"></ul>
-    </section>
+  <!-- Анализ -->
+  <section id="view-insights" class="view">
+    <div class="ml-badge">ML · модель обучена на <span id="ml-n">0</span> заправках</div>
+    <div id="insights-list"></div>
+  </section>
 
-    <section class="card form-card">
-      <div class="card-head"><h2>Новая заправка</h2></div>
-      <form id="refuel-form" autocomplete="off">
-        <div class="field-row">
-          <div class="field">
-            <label for="f-date">Дата</label>
-            <input type="date" id="f-date" required/>
-          </div>
-          <div class="field">
-            <label for="f-fuel">Топливо</label>
-            <select id="f-fuel">
-              <option>АИ-92</option>
-              <option selected>АИ-95</option>
-              <option>АИ-98</option>
-              <option>Дизель</option>
-              <option>Газ</option>
-            </select>
-          </div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label for="f-liters">Литров залил</label>
-            <input type="number" id="f-liters" step="0.01" min="0.01" inputmode="decimal" placeholder="42.5" required/>
-          </div>
-          <div class="field">
-            <label for="f-km">Проехал, км</label>
-            <input type="number" id="f-km" step="1" min="1" inputmode="numeric" placeholder="510" required/>
-          </div>
-        </div>
-        <div class="field">
-          <label for="f-station">АЗС <span class="opt">— необязательно</span></label>
-          <input type="text" id="f-station" maxlength="40" placeholder="Лукойл, Шелл, Газпромнефть…"/>
-        </div>
-        <div class="preview-line" id="preview-line" hidden>Расход этого бака: <b id="preview-val"></b> л/100км</div>
-        <button type="submit" class="btn-primary">Добавить заправку</button>
-      </form>
-    </section>
+  <!-- Настройки -->
+  <section id="view-settings" class="view">
+    <div class="card">
+      <h2>Объём бака</h2>
+      <p class="hint">Нужен для прогноза запаса хода</p>
+      <label class="field">Литров<input type="text" inputmode="decimal" id="s-tank"></label>
+      <button class="primary-btn" id="save-tank">Сохранить</button>
+    </div>
 
-    <section class="card backup-card">
-      <div class="card-head"><h2>Резервная копия</h2></div>
-      <p class="backup-text" id="backup-text">Данные хранятся в защищённой памяти браузера на этом телефоне. Чтобы они не пропали при очистке браузера, сохраняйте копию — восстановить её можно одной кнопкой.</p>
-      <div class="backup-row">
-        <button class="btn-secondary" id="btn-backup-save">Сохранить копию</button>
-        <button class="btn-secondary" id="btn-backup-load">Восстановить</button>
-      </div>
-      <p class="backup-meta" id="backup-meta"></p>
-    </section>
+    <div class="card">
+      <h2>Резервная копия</h2>
+      <p class="hint">Данные живут только на телефоне. Копия — файл JSON: сохраняй её регулярно, чтобы не потерять историю.</p>
+      <div id="backup-warning" class="warn hidden"></div>
+      <button class="primary-btn" id="btn-backup">💾 Сохранить копию</button>
+      <label class="file-label">📥 Восстановить из копии<input type="file" id="file-restore" accept=".json,application/json"></label>
+    </div>
 
-  </main>
+    <div class="card">
+      <h2>Экспорт в Excel</h2>
+      <button class="ghost-btn" id="btn-csv">⬇️ Скачать CSV</button>
+    </div>
 
-  <div id="toast" class="toast" hidden></div>
-  <input type="file" id="import-file" accept=".json,application/json" hidden/>
-  <div id="chart-tip" class="chart-tip" hidden></div>
+    <div class="card">
+      <h2>О приложении</h2>
+      <p class="hint">Версия <span id="app-ver">…</span>. Всё считается на устройстве: интернет нужен один раз, чтобы загрузить приложение. Данные — в IndexedDB телефона, серверов нет.</p>
+    </div>
+  </section>
+
+</main>
+
+<button id="fab" aria-label="Добавить заправку">+</button>
+
+<div class="sheet" id="sheet">
+  <div class="sheet-backdrop" id="sheet-backdrop"></div>
+  <form class="sheet-panel" id="refuel-form">
+    <div class="grabber"></div>
+    <h2>Новая заправка</h2>
+    <label class="field">Дата<input type="date" id="f-date" required></label>
+    <label class="field">Литров залил<input type="text" inputmode="decimal" id="f-liters" placeholder="например 42,5" required></label>
+    <label class="field">Проехал, км<input type="text" inputmode="decimal" id="f-km" placeholder="например 510" required></label>
+    <label class="field">Топливо
+      <select id="f-fuel">
+        <option>АИ-92</option><option>АИ-95</option><option>АИ-98</option><option>Дизель</option><option>Газ</option>
+      </select>
+    </label>
+    <label class="field">АЗС (необязательно)<input type="text" id="f-station" placeholder="например Лукойл"></label>
+    <button type="submit" class="primary-btn">Сохранить заправку</button>
+    <button type="button" class="ghost-btn" id="sheet-cancel">Отмена</button>
+  </form>
 </div>
+
+<div id="toast"></div>
+
+<nav class="tabbar">
+  <button data-view="home" class="active"><span class="ico">📊</span>Обзор</button>
+  <button data-view="history"><span class="ico">🗒</span>История</button>
+  <button data-view="insights"><span class="ico">🧠</span>Анализ</button>
+  <button data-view="settings"><span class="ico">⚙️</span>Настройки</button>
+</nav>
+
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,541 +1,509 @@
-/* ============================================================
-   Заправки — AI-аналитика расхода топлива
-   Всё офлайн: данные в IndexedDB на телефоне, ML — локальные расчёты
-   ============================================================ */
 'use strict';
-const APP_VERSION = '6.0.0';
 
-/* ---------- Хранилище: IndexedDB + fallback + persistence ---------- */
-let db = null, useLocal = false;
-
-function idbOpen(){
-  return new Promise((res, rej) => {
-    if (!('indexedDB' in window)) return rej(new Error('no idb'));
-    const r = indexedDB.open('fuel-analyzer', 1);
-    r.onupgradeneeded = e => {
-      const d = e.target.result;
-      if (!d.objectStoreNames.contains('refuels')) d.createObjectStore('refuels', { keyPath: 'id' });
-      if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'key' });
-    };
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-
-async function initStore(){
-  try {
-    db = await idbOpen();
-    if (navigator.storage && navigator.storage.persist) {
-      try { await navigator.storage.persist(); } catch(e){}
-    }
-  } catch(e) {
-    useLocal = true;
-  }
-}
-
-async function getAllRecords(){
-  if (useLocal) return JSON.parse(localStorage.getItem('fa_records') || '[]');
-  return new Promise(res => {
-    const rq = db.transaction('refuels','readonly').objectStore('refuels').getAll();
-    rq.onsuccess = () => res(rq.result || []);
-    rq.onerror = () => res([]);
-  });
-}
-
-async function saveRecord(rec){
-  if (useLocal) {
-    const arr = JSON.parse(localStorage.getItem('fa_records') || '[]');
-    const i = arr.findIndex(r => r.id === rec.id);
-    if (i >= 0) arr[i] = rec; else arr.push(rec);
-    localStorage.setItem('fa_records', JSON.stringify(arr));
-    return;
-  }
-  return new Promise((res) => {
-    const tx = db.transaction('refuels','readwrite');
-    tx.objectStore('refuels').put(rec);
-    tx.oncomplete = res; tx.onerror = res;
-  });
-}
-
-async function removeRecord(id){
-  if (useLocal) {
-    const arr = JSON.parse(localStorage.getItem('fa_records') || '[]').filter(r => r.id !== id);
-    localStorage.setItem('fa_records', JSON.stringify(arr));
-    return;
-  }
-  return new Promise(res => {
-    const tx = db.transaction('refuels','readwrite');
-    tx.objectStore('refuels').delete(id);
-    tx.oncomplete = res; tx.onerror = res;
-  });
-}
-
-async function getSetting(key, def){
-  if (useLocal) {
-    const s = JSON.parse(localStorage.getItem('fa_settings') || '{}');
-    return key in s ? s[key] : def;
-  }
-  return new Promise(res => {
-    const rq = db.transaction('settings','readonly').objectStore('settings').get(key);
-    rq.onsuccess = () => res(rq.result ? rq.result.value : def);
-    rq.onerror = () => res(def);
-  });
-}
-
-async function setSetting(key, value){
-  if (useLocal) {
-    const s = JSON.parse(localStorage.getItem('fa_settings') || '{}');
-    s[key] = value;
-    localStorage.setItem('fa_settings', JSON.stringify(s));
-    return;
-  }
-  return new Promise(res => {
-    const tx = db.transaction('settings','readwrite');
-    tx.objectStore('settings').put({ key, value });
-    tx.oncomplete = res; tx.onerror = res;
-  });
-}
-
-/* ---------- Утилиты ---------- */
-const $ = s => document.querySelector(s);
-const fmt = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—');
-const fmtDate = iso => new Date(iso + 'T00:00:00').toLocaleDateString('ru-RU', { day:'numeric', month:'short' });
-const fmtDateFull = iso => new Date(iso + 'T00:00:00').toLocaleDateString('ru-RU', { day:'numeric', month:'long' });
-const fmtISO = d => d.toISOString().slice(0,10);
+/* ---------- helpers ---------- */
+const el = id => document.getElementById(id);
+const fmt = (n, d = 1) => (n == null || !isFinite(n)) ? '—' : Number(n).toFixed(d).replace('.', ',');
+const dateStr = iso => { const [y, m, d] = iso.split('-'); return d + '.' + m + '.' + y; };
+const escapeHtml = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 let toastTimer;
-function toast(msg, ms = 2400){
-  const t = $('#toast');
-  t.textContent = msg;
-  t.hidden = false;
-  requestAnimationFrame(() => t.classList.add('show'));
+function showToast(text, ms) {
+  const t = el('toast');
+  t.textContent = text;
+  t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(()=> t.hidden = true, 320); }, ms);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms || 2500);
 }
 
-/* ---------- Данные ---------- */
-let records = [];
-let tank = 50;
-
-const cons = r => (r.km > 0 ? r.liters / r.km * 100 : null);
-const sortedRecords = () => [...records].sort((a,b) => a.date.localeCompare(b.date));
-
-/* ============================================================
-   ML-модуль: регрессия, аномалии, прогнозы — всё локально
-   ============================================================ */
-function linearRegression(xs, ys){
-  const n = xs.length;
-  if (n < 2) return null;
-  const mx = xs.reduce((s,v)=>s+v,0)/n, my = ys.reduce((s,v)=>s+v,0)/n;
-  let num = 0, den = 0;
-  for (let i = 0; i < n; i++){ num += (xs[i]-mx)*(ys[i]-my); den += (xs[i]-mx)**2; }
-  if (den === 0) return null;
-  const b = num/den, a = my - b*mx;
-  const ssRes = ys.reduce((s,y,i)=>s+(y-(a+b*xs[i]))**2,0);
-  const ssTot = ys.reduce((s,y)=>s+(y-my)**2,0);
-  const r2 = ssTot > 0 ? Math.max(0, 1 - ssRes/ssTot) : 0;
-  return { a, b, r2 };
-}
-
-function meanStd(arr){
-  if (!arr.length) return { mean: NaN, std: NaN };
-  const m = arr.reduce((s,v)=>s+v,0)/arr.length;
-  const std = arr.length > 1
-    ? Math.sqrt(arr.reduce((s,v)=>s+(v-m)**2,0)/(arr.length-1))
-    : 0;
-  return { mean: m, std };
-}
-
-const daysBetween = (a, b) => Math.round((new Date(b+'T00:00:00') - new Date(a+'T00:00:00')) / 864e5);
-
-function analyze(list){
-  const recs = sortedRecords();
-  const cs = recs.map(cons).filter(v => v !== null);
-  const out = { count: recs.length, has: cs.length > 0 };
-  if (!cs.length) return out;
-
-  const { mean, std } = meanStd(cs);
-  out.mean = mean; out.std = std;
-  out.last = cs[cs.length-1];
-  out.best = Math.min(...cs);
-  out.totalKm = recs.reduce((s,r)=>s+r.km,0);
-  out.totalL = recs.reduce((s,r)=>s+r.liters,0);
-
-  if (recs.length >= 3) {
-    const x0 = new Date(recs[0].date+'T00:00:00').getTime();
-    const xs = recs.map(r => (new Date(r.date+'T00:00:00').getTime() - x0) / 864e5);
-    const reg = linearRegression(xs, cs);
-    if (reg) {
-      out.trendPerMonth = reg.b * 30;
-      out.trendR2 = reg.r2;
-      const steps = xs.length > 1 ? xs[xs.length-1] - xs[xs.length-2] : 30;
-      out.predNext = Math.max(1, reg.a + reg.b * (xs[xs.length-1] + steps));
-    }
-  }
-
-  if (cs.length >= 5 && std > 0.01) {
-    const z = (out.last - mean) / std;
-    if (Math.abs(z) > 1.7) out.anomaly = { z, up: z > 0 };
-  }
-
-  if (recs.length >= 6) {
-    const winter = [], summer = [];
-    recs.forEach(r => {
-      const m = new Date(r.date+'T00:00:00').getMonth();
-      ([10,11,0,1].includes(m) ? winter : summer).push(cons(r));
-    });
-    const w = meanStd(winter), s = meanStd(summer);
-    if (Number.isFinite(w.mean) && Number.isFinite(s.mean) && winter.length >= 2 && summer.length >= 2) {
-      out.season = { winter: w.mean, rest: s.mean };
-    }
-  }
-
-  const gaps = [];
-  for (let i = 1; i < recs.length; i++) {
-    const d = daysBetween(recs[i-1].date, recs[i].date);
-    if (d > 0) gaps.push(d);
-  }
-  if (gaps.length) {
-    gaps.sort((a,b)=>a-b);
-    out.medianGap = gaps[Math.floor(gaps.length/2)];
-    out.nextDate = new Date(new Date(recs[recs.length-1].date+'T00:00:00').getTime() + out.medianGap*864e5);
-  }
-
-  if (mean > 0 && tank > 0) out.rangeFull = tank / mean * 100;
-  return out;
-}
-
-/* ---------- Инсайты (rule-based поверх ML) ---------- */
-function buildInsights(a){
-  const tips = [];
-  if (!a.has) return tips;
-
-  if (a.count < 3) {
-    tips.push({ ico:'🧠', html:`<b>Накопление данных.</b> Добавьте ещё ${3 - a.count} заправки — модель начнёт искать тренды и прогнозировать расход.` });
-  }
-
-  if (a.trendPerMonth !== undefined) {
-    const t = a.trendPerMonth;
-    const conf = a.trendR2 > 0.5 ? 'уверенный' : 'слабый';
-    if (t > 0.15) tips.push({ ico:'📈', html:`<b>Расход растёт.</b> Регрессия показывает +${fmt(t,2)} л/100км в месяц (${conf} тренд). Проверьте давление в шинах, воздушный фильтр и стиль вождения.` });
-    else if (t < -0.15) tips.push({ ico:'📉', html:`<b>Расход снижается.</b> Тренд ${fmt(t,2)} л/100км в месяц (${conf}). Так держать 👏` });
-    else tips.push({ ico:'⚖️', html:`<b>Расход стабилен.</b> Модель не видит значимого тренда — автомобиль ведёт себя предсказуемо.` });
-  }
-
-  if (a.anomaly) {
-    const z = a.anomaly.z;
-    if (a.anomaly.up)
-      tips.push({ ico:'🚨', html:`<b>Аномалия.</b> Последний бак (${fmt(a.last)} л/100км) выбивается на ${fmt(Math.abs(z),1)}σ выше нормы. Пробки, прогревы или проблемы с машиной?` });
-    else
-      tips.push({ ico:'✨', html:`<b>Аномально экономный бак.</b> ${fmt(a.last)} л/100км — на ${fmt(Math.abs(z),1)}σ ниже нормы. Трасса? Запомните этот маршрут.` });
-  }
-
-  if (a.season) {
-    const diff = a.season.winter - a.season.rest;
-    if (diff > 0.6) tips.push({ ico:'❄️', html:`<b>Зимний эффект.</b> В холодные месяцы расход выше на ${fmt(diff)} л/100км (~${fmt(diff/a.season.rest*100,0)}%). Прогревы и печка — держите в уме.` });
-    else if (diff < -0.6) tips.push({ ico:'☀️', html:`<b>Зимой экономнее.</b> Расход в холодные месяцы ниже на ${fmt(Math.abs(diff))} л/100км — возможно, больше трассовых поездок.` });
-  }
-
-  if (a.rangeFull) tips.push({ ico:'🛣️', html:`<b>Запас хода.</b> На полном баке (~${fmt(tank,0)} л) модель прогнозирует ${fmt(a.rangeFull,0)} км.` });
-
-  if (a.medianGap) {
-    tips.push({ ico:'📅', html:`<b>Следующая заправка.</b> По вашему ритму (медиана ${a.medianGap} дн.) — примерно <b>${fmtDateFull(fmtISO(a.nextDate))}</b>.` });
-  }
-
-  if (a.count >= 3) {
-    tips.push({ ico:'🏆', html:`<b>Лучший бак.</b> ${fmt(a.best)} л/100км — воспроизводите этот режим.` });
-    if (a.last < a.mean)
-      tips.push({ ico:'🍃', html:`<b>Последний бак экономнее среднего на ${fmt((1-a.last/a.mean)*100,0)}%.</b>` });
-  }
-  return tips;
-}
-
-/* ---------- Рендер ---------- */
-function countUp(el, target, decimals){
-  if (!Number.isFinite(target)) { el.textContent = '—'; return; }
-  const start = parseFloat(el.dataset.v || '0');
-  const t0 = performance.now(), dur = 650;
-  function frame(t){
-    const p = Math.min(1, (t - t0)/dur);
-    const eased = 1 - Math.pow(1-p, 3);
-    const v = start + (target - start)*eased;
-    el.textContent = fmt(v, decimals);
-    if (p < 1) requestAnimationFrame(frame); else el.dataset.v = target;
+function animateValue(node, target, decimals, suffix) {
+  const from = parseFloat(node.dataset.v || '0') || 0;
+  node.dataset.v = target == null ? '0' : String(target);
+  if (target == null || !isFinite(target)) { node.textContent = '—' + (suffix || ''); return; }
+  const t0 = performance.now(), dur = 600;
+  function frame(t) {
+    const p = Math.min(1, (t - t0) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    node.textContent = (from + (target - from) * eased).toFixed(decimals) + (suffix || '');
+    if (p < 1) requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }
 
-function render(){
-  const a = analyze(records);
-  const has = a.has;
-
-  $('#empty-state').hidden = records.length > 0;
-  $('#stats').hidden = !has;
-  $('#insights-card').hidden = !has;
-  $('#forecast-card').hidden = !has;
-  $('#chart-card').hidden = !has;
-  $('#history-card').hidden = records.length === 0;
-
-  if (!has) return;
-
-  countUp($('#st-avg'), a.mean, 1);
-  countUp($('#st-last'), a.last, 1);
-  countUp($('#st-best'), a.best, 1);
-  countUp($('#st-km'), a.totalKm, 0);
-
-  const tips = buildInsights(a);
-  const ul = $('#insights-list');
-  ul.innerHTML = '';
-  tips.forEach((t, i) => {
-    const li = document.createElement('li');
-    li.style.animationDelay = (i*0.07) + 's';
-    li.innerHTML = `<span class="ico">${t.ico}</span><span>${t.html}</span>`;
-    ul.appendChild(li);
-  });
-  $('#insights-note').textContent = `Модель обучена на ${a.count} заправках · регрессия + z-оценки · всё считается на устройстве`;
-
-  const ratio = a.mean > 0 ? a.last / a.mean : 1;
-  const ring = $('#ring-fg');
-  const good = ratio <= 1.02;
-  ring.style.stroke = good ? 'var(--green)' : 'var(--red)';
-  const pct = Math.min(1, Math.max(0.03, ratio));
-  requestAnimationFrame(() => ring.style.strokeDashoffset = 314 * (1 - pct));
-  $('#ring-value').textContent = fmt(a.last);
-  $('#ring-value').style.color = good ? 'var(--green)' : 'var(--red)';
-
-  const fl = $('#forecast-list');
-  fl.innerHTML = '';
-  const rows = [];
-  if (a.predNext !== undefined) rows.push(['Прогноз следующего бака', `${fmt(a.predNext)} л/100км`]);
-  if (a.nextDate) rows.push(['Ожидаемая заправка', fmtDateFull(fmtISO(a.nextDate))]);
-  if (a.rangeFull) rows.push(['Хватит на полном баке', `≈ ${fmt(a.rangeFull,0)} км`]);
-  if (a.totalL) rows.push(['Всего залито', `${fmt(a.totalL,0)} л`]);
-  rows.forEach(([k,v]) => {
-    const li = document.createElement('li');
-    li.innerHTML = `<span>${k}</span><span>${v}</span>`;
-    fl.appendChild(li);
-  });
-
-  renderChart(a);
-  renderHistory();
-  renderBackupMeta();
+/* ---------- version / auto-update ---------- */
+const APP_VERSION_KEY = 'fuelAppVersion';
+let updating = false;
+async function checkVersion() {
+  if (updating) return;
+  try {
+    const res = await fetch('app-version.json', { cache: 'no-store' });
+    const data = await res.json();
+    const prev = localStorage.getItem(APP_VERSION_KEY);
+    localStorage.setItem(APP_VERSION_KEY, data.version);
+    if (el('app-ver')) el('app-ver').textContent = 'v' + data.version;
+    if (prev && prev !== data.version) {
+      updating = true;
+      showToast('Обновляем до новой версии…');
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.update()));
+      } catch (e) {}
+      setTimeout(() => location.reload(), 1200);
+    }
+  } catch (e) { /* офлайн — работаем из кэша */ }
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
-/* ---------- График ---------- */
-function renderChart(a){
-  const chart = $('#chart');
-  chart.innerHTML = '';
-  const recs = sortedRecords().slice(-14);
-  const maxC = Math.max(...recs.map(cons), a.mean * 1.2) || 1;
-  recs.forEach((r, i) => {
-    const c = cons(r);
-    const wrap = document.createElement('div');
-    wrap.className = 'bar-wrap';
-    const bar = document.createElement('div');
-    bar.className = 'bar' + (c < a.mean ? ' good' : ' bad');
-    bar.style.height = Math.max(4, c / maxC * 100) + '%';
-    bar.style.animationDelay = (i*0.05) + 's';
-    const label = document.createElement('div');
-    label.className = 'bar-label';
-    label.textContent = fmtDate(r.date);
-    wrap.appendChild(bar); wrap.appendChild(label);
-    bar.addEventListener('click', e => showChartTip(e, r, c));
-    chart.appendChild(wrap);
-  });
-}
-
-function showChartTip(e, r, c){
-  const tip = $('#chart-tip');
-  const a = analyze(records);
-  const diff = (c - a.mean)/a.mean*100;
-  tip.innerHTML = `${fmtDateFull(r.date)}<br><b>${fmt(c)} л/100км</b><br><span style="color:var(--text-2)">${c < a.mean ? 'экономнее' : 'дороже'} среднего на ${fmt(Math.abs(diff),0)}%${r.station ? '<br>' + r.station : ''}</span>`;
-  tip.hidden = false;
-  const rect = e.target.getBoundingClientRect();
-  tip.style.left = (rect.left + rect.width/2) + 'px';
-  tip.style.top = rect.top + 'px';
-  clearTimeout(showChartTip.t);
-  showChartTip.t = setTimeout(() => tip.hidden = true, 2600);
-}
-
-/* ---------- История ---------- */
-function renderHistory(){
-  const list = $('#history');
-  list.innerHTML = '';
-  const a = analyze(records);
-  $('#history-count').textContent = records.length;
-  const lastRec = sortedRecords()[sortedRecords().length-1];
-  [...records].sort((x,y) => y.date.localeCompare(x.date)).forEach(r => {
-    const c = cons(r);
-    const li = document.createElement('li');
-    const d = new Date(r.date+'T00:00:00');
-    const flag = (a.has && a.anomaly && r === lastRec) ? (a.anomaly.up ? '🚨' : '✨') : '';
-    li.innerHTML = `
-      <div class="h-date"><b>${d.getDate()}</b><span>${d.toLocaleDateString('ru-RU',{month:'short'})}</span></div>
-      <div class="h-main">
-        <div class="h-cons">${fmt(c)} <small>л/100км</small></div>
-        <div class="h-meta">${fmt(r.liters)} л · ${fmt(r.km,0)} км${r.fuel ? ' · ' + r.fuel : ''}${r.station ? ' · ' + r.station : ''}</div>
-      </div>
-      <span class="h-flag">${flag}</span>
-      <button class="h-del" title="Удалить">✕</button>`;
-    li.querySelector('.h-del').addEventListener('click', async () => {
-      await removeRecord(r.id);
-      records = await getAllRecords();
-      toast('Запись удалена');
-      render();
+/* ---------- IndexedDB ---------- */
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const rq = indexedDB.open('fuel-db', 1);
+      rq.onupgradeneeded = () => {
+        const d = rq.result;
+        if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'id', autoIncrement: true });
+        if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings');
+      };
+      rq.onsuccess = () => { DB.db = rq.result; res(); };
+      rq.onerror = () => rej(rq.error);
     });
-    list.appendChild(li);
+  },
+  st(name, mode) { return DB.db.transaction(name, mode || 'readonly').objectStore(name); },
+  getAll() {
+    return new Promise(res => { const rq = DB.st('records').getAll(); rq.onsuccess = () => res(rq.result || []); });
+  },
+  add(r) {
+    return new Promise(res => { const rq = DB.st('records', 'readwrite').add(r); rq.onsuccess = () => res(rq.result); });
+  },
+  del(id) {
+    return new Promise(res => { const rq = DB.st('records', 'readwrite').delete(id); rq.onsuccess = rq.onerror = res; });
+  },
+  setSetting(k, v) {
+    return new Promise(res => { const rq = DB.st('settings', 'readwrite').put(v, k); rq.onsuccess = rq.onerror = res; });
+  },
+  getSetting(k) {
+    return new Promise(res => { const rq = DB.st('settings').get(k); rq.onsuccess = () => res(rq.result); });
+  }
+};
+
+/* ---------- state ---------- */
+let records = []; // по возрастанию даты
+let settings = { tankVolume: 50, lastBackup: null };
+let reminderShown = false;
+
+async function loadAll() {
+  records = (await DB.getAll()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id || 0) - (b.id || 0)));
+  const tv = await DB.getSetting('tankVolume');
+  if (typeof tv === 'number' && tv > 0) settings.tankVolume = tv;
+  settings.lastBackup = (await DB.getSetting('lastBackup')) || null;
+}
+
+async function migrateOld() {
+  const have = (await DB.getAll()).length;
+  const old = localStorage.getItem('fuelRecords');
+  if (old && have === 0) {
+    try {
+      const arr = JSON.parse(old);
+      for (const r of arr) {
+        if (r && isFinite(+r.liters) && isFinite(+r.km)) {
+          await DB.add({ date: r.date, liters: +r.liters, km: +r.km, station: r.station || '', fuel: r.fuel || '' });
+        }
+      }
+      localStorage.removeItem('fuelRecords');
+    } catch (e) {}
+  }
+}
+
+/* ---------- математика ---------- */
+const valid = list => list.filter(r => r.liters > 0 && r.km > 0);
+
+function computeStats(list) {
+  const v = valid(list);
+  const cons = v.map(r => r.liters / r.km * 100);
+  const totalL = v.reduce((s, r) => s + r.liters, 0);
+  const totalKm = v.reduce((s, r) => s + r.km, 0);
+  return {
+    n: v.length,
+    cons,
+    totalL,
+    totalKm,
+    avg: totalKm > 0 ? totalL / totalKm * 100 : null,
+    last: cons.length ? cons[cons.length - 1] : null,
+    best: cons.length ? Math.min.apply(null, cons) : null
+  };
+}
+
+function linreg(xs, ys) {
+  const n = xs.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx, dy = ys[i] - my;
+    sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+  }
+  const slope = sxx > 0 ? sxy / sxx : 0;
+  const intercept = my - slope * mx;
+  const r2 = (sxx > 0 && syy > 0) ? (sxy * sxy) / (sxx * syy) : 0;
+  return { slope, intercept, r2 };
+}
+
+function median(arr) {
+  const a = arr.slice().sort((x, y) => x - y);
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+function medianGapDays(v) {
+  if (v.length < 2) return null;
+  const gaps = [];
+  for (let i = 1; i < v.length; i++) gaps.push((new Date(v[i].date) - new Date(v[i - 1].date)) / 86400000);
+  return median(gaps);
+}
+
+/* ---------- рендер: обзор ---------- */
+function renderHome() {
+  const s = computeStats(records);
+  animateValue(el('stat-avg'), s.avg, 1, '');
+  animateValue(el('stat-last'), s.last, 2, '');
+  animateValue(el('stat-best'), s.best, 2, '');
+  animateValue(el('stat-km'), s.totalKm, 0, '');
+  renderRing(s);
+  renderChart(s);
+}
+
+function renderRing(s) {
+  const fg = el('ring-fg');
+  const C = 2 * Math.PI * 48;
+  if (s.last == null || !s.avg) {
+    fg.style.strokeDashoffset = C;
+    el('ring-num').textContent = '—';
+    el('ring-label').textContent = 'Последний бак';
+    el('ring-verdict').textContent = '';
+    return;
+  }
+  const ratio = s.last / s.avg;
+  const p = Math.min(ratio, 1.15) / 1.15;
+  fg.style.strokeDashoffset = C * (1 - p);
+  fg.style.stroke = ratio <= 1 ? 'var(--green)' : 'var(--red)';
+  el('ring-num').textContent = fmt(s.last, 2);
+  el('ring-label').textContent = 'л/100км последний бак';
+  const diff = (s.last - s.avg) / s.avg * 100;
+  el('ring-verdict').textContent =
+    diff <= -0.5 ? 'на ' + fmt(Math.abs(diff), 0) + '% экономнее среднего 🍃' :
+    diff >= 0.5 ? 'на ' + fmt(diff, 0) + '% выше среднего' : 'на уровне среднего';
+}
+
+function renderChart(s) {
+  const chart = el('chart');
+  const v = valid(records);
+  if (!v.length) { chart.innerHTML = '<p class="hint">Пока нет данных</p>'; return; }
+  const max = Math.max.apply(null, s.cons);
+  chart.innerHTML = '';
+  v.forEach((r, i) => {
+    const col = document.createElement('div');
+    col.className = 'col';
+    const bar = document.createElement('div');
+    bar.className = 'bar ' + (s.avg && s.cons[i] <= s.avg ? 'good' : 'bad');
+    const h = s.cons[i] / max * 100;
+    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.height = h + '%'; }));
+    bar.innerHTML = '<span class="bar-val">' + fmt(s.cons[i], 1) + '</span><span class="bar-date">' + r.date.slice(8, 10) + '.' + r.date.slice(5, 7) + '</span>';
+    col.appendChild(bar);
+    col.addEventListener('click', () => showToast(dateStr(r.date) + ': ' + fmt(r.liters, 1) + ' л / ' + fmt(r.km, 0) + ' км = ' + fmt(s.cons[i], 2) + ' л/100км'));
+    chart.appendChild(col);
   });
 }
 
-/* ---------- Форма ---------- */
-const form = $('#refuel-form');
-
-function updatePreview(){
-  const l = parseFloat($('#f-liters').value);
-  const k = parseFloat($('#f-km').value);
-  const pl = $('#preview-line');
-  if (l > 0 && k > 0) {
-    pl.hidden = false;
-    $('#preview-val').textContent = fmt(l/k*100);
-  } else pl.hidden = true;
+/* ---------- рендер: история ---------- */
+function renderHistory() {
+  const list = el('history-list');
+  if (!records.length) {
+    list.innerHTML = '<div class="card empty">Пока пусто. Нажми + и добавь первую заправку.</div>';
+    return;
+  }
+  const consById = new Map();
+  valid(records).forEach(r => consById.set(r.id, r.liters / r.km * 100));
+  list.innerHTML = '';
+  records.slice().reverse().forEach(r => {
+    const c = consById.get(r.id);
+    const row = document.createElement('div');
+    row.className = 'card rec';
+    row.innerHTML =
+      '<div class="rec-date">' + dateStr(r.date) + '</div>' +
+      '<button class="del-btn" aria-label="Удалить">✕</button>' +
+      '<div class="rec-cons">' + (c != null ? fmt(c, 2) + ' л/100км' : '—') + '</div>' +
+      '<div class="rec-info">' + fmt(r.liters, 1) + ' л · ' + fmt(r.km, 0) + ' км' +
+      (r.station ? ' · ' + escapeHtml(r.station) : '') + (r.fuel ? ' · ' + escapeHtml(r.fuel) : '') + '</div>';
+    row.querySelector('.del-btn').addEventListener('click', async () => {
+      row.classList.add('removing');
+      setTimeout(async () => {
+        await DB.del(r.id);
+        await loadAll();
+        renderAll();
+        showToast('Заправка удалена');
+      }, 280);
+    });
+    list.appendChild(row);
+  });
 }
-$('#f-liters').addEventListener('input', updatePreview);
-$('#f-km').addEventListener('input', updatePreview);
 
-form.addEventListener('submit', async e => {
+/* ---------- рендер: анализ (ML) ---------- */
+function buildInsights() {
+  const cards = [];
+  const v = valid(records);
+  const s = computeStats(records);
+  el('ml-n').textContent = v.length;
+  if (v.length < 3) {
+    cards.push({ icon: '🧠', title: 'Мало данных', text: 'Добавь хотя бы 3–4 заправки — и здесь появятся тренд, аномалии и прогнозы.' });
+    return cards;
+  }
+
+  /* тренд: линейная регрессия по дням */
+  const x0 = new Date(v[0].date).getTime();
+  const xs = v.map(r => (new Date(r.date).getTime() - x0) / 86400000);
+  const { slope, intercept, r2 } = linreg(xs, s.cons);
+  const perMonth = slope * 30;
+  if (Math.abs(perMonth) < 0.15) {
+    cards.push({ icon: '📈', title: 'Расход стабильный', text: 'Тренд почти нулевой (' + fmt(perMonth, 2) + ' л/100км в месяц). Машина ведёт себя предсказуемо.' });
+  } else {
+    const conf = r2 >= 0.6 ? 'уверенный тренд' : r2 >= 0.25 ? 'умеренный тренд' : 'слабый тренд — мало данных';
+    cards.push({
+      icon: perMonth > 0 ? '📈' : '📉',
+      title: 'Расход ' + (perMonth > 0 ? 'растёт' : 'снижается'),
+      text: 'На ' + fmt(Math.abs(perMonth), 2) + ' л/100км в месяц (' + conf + ', R² = ' + fmt(r2, 2) + ').' +
+        (perMonth > 0 ? ' Проверь давление в шинах, фильтры и стиль езды.' : ' Отлично — так держать!')
+    });
+  }
+
+  /* аномалии: z-оценка */
+  const mean = s.cons.reduce((a, b) => a + b, 0) / s.cons.length;
+  const sd = Math.sqrt(s.cons.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / s.cons.length);
+  if (sd > 0 && s.cons.length >= 4) {
+    const flagged = v.map((r, i) => ({ r, z: (s.cons[i] - mean) / sd })).filter(o => Math.abs(o.z) > 1.7);
+    flagged.slice(-3).forEach(o => {
+      const up = o.z > 0;
+      cards.push({
+        icon: up ? '🚨' : '✨',
+        title: up ? 'Аномально высокий расход' : 'Аномально экономный бак',
+        text: dateStr(o.r.date) + ': ' + fmt(o.r.liters / o.r.km * 100, 2) + ' л/100км — это ' + fmt(Math.abs(o.z), 1) +
+          'σ ' + (up ? 'выше' : 'ниже') + ' среднего.' +
+          (up ? ' Пробки, прогревы, стиль езды — или стоит проверить машину?' : ' Длинная трасса? Так и запомни этот бак.')
+      });
+    });
+  }
+
+  /* сезонность */
+  const WINTER = [10, 11, 0, 1, 2]; // ноябрь–март
+  const winter = [], summer = [];
+  v.forEach(r => {
+    const m = new Date(r.date + 'T00:00:00').getMonth();
+    (WINTER.indexOf(m) !== -1 ? winter : summer).push(r.liters / r.km * 100);
+  });
+  if (winter.length >= 2 && summer.length >= 2) {
+    const wm = winter.reduce((a, b) => a + b, 0) / winter.length;
+    const sm = summer.reduce((a, b) => a + b, 0) / summer.length;
+    const diff = (wm - sm) / sm * 100;
+    if (Math.abs(diff) >= 5) {
+      cards.push({ icon: '❄️', title: 'Зимний расход', text: 'Зимой расход ' + (diff > 0 ? 'выше' : 'ниже') + ' на ' + fmt(Math.abs(diff), 0) + '% (' + fmt(wm, 1) + ' против ' + fmt(sm, 1) + ' л/100км).' });
+    }
+  }
+
+  /* прогноз следующего бака */
+  const gap = medianGapDays(v);
+  if (gap) {
+    const nextX = xs[xs.length - 1] + gap;
+    const pred = Math.max(0, intercept + slope * nextX);
+    cards.push({ icon: '🔮', title: 'Прогноз следующего бака', text: 'Ожидаем около ' + fmt(pred, 1) + ' л/100км. Прогноз по линейной регрессии — чем ровнее история, тем точнее.' });
+  }
+
+  /* следующая заправка */
+  if (v.length >= 3 && gap) {
+    const lastDate = new Date(v[v.length - 1].date + 'T00:00:00');
+    lastDate.setDate(lastDate.getDate() + Math.round(gap));
+    cards.push({ icon: '📅', title: 'Следующая заправка', text: 'Судя по твоему ритму — примерно ' + lastDate.toLocaleDateString('ru-RU') + ' (медианный интервал ' + Math.round(gap) + ' дн.).' });
+  }
+
+  /* запас хода */
+  if (s.avg) {
+    const range = settings.tankVolume / s.avg * 100;
+    cards.push({ icon: '🛣️', title: 'Запас хода на полном баке', text: 'При среднем расходе ' + fmt(s.avg, 1) + ' л/100км и баке ' + fmt(settings.tankVolume, 0) + ' л — около ' + Math.round(range) + ' км.' });
+  }
+
+  return cards;
+}
+
+function renderInsights() {
+  const cards = buildInsights();
+  el('insights-list').innerHTML = cards.map((c, i) =>
+    '<div class="card insight" style="animation-delay:' + i * 60 + 'ms">' +
+    '<div class="ins-head"><span class="ins-ico">' + c.icon + '</span><h3>' + c.title + '</h3></div>' +
+    '<p>' + c.text + '</p></div>').join('');
+}
+
+/* ---------- рендер: настройки ---------- */
+function renderSettings() {
+  el('s-tank').value = settings.tankVolume;
+  const stale = records.length > 0 && (!settings.lastBackup || Date.now() - settings.lastBackup > 14 * 86400000);
+  const w = el('backup-warning');
+  w.classList.toggle('hidden', !stale);
+  if (stale) {
+    w.textContent = settings.lastBackup ? 'Копии больше двух недель — сохрани свежую' : 'Резервной копии ещё нет — сохрани, чтобы не потерять историю';
+  }
+}
+
+function renderAll() {
+  renderHome();
+  renderHistory();
+  renderInsights();
+  renderSettings();
+}
+
+/* ---------- вкладки ---------- */
+const TITLES = {
+  home: ['Обзор', 'Расход и статистика'],
+  history: ['История', 'Все заправки'],
+  insights: ['Анализ', 'ML-инсайты по твоим данным'],
+  settings: ['Настройки', 'Копии и параметры']
+};
+function switchTab(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  el('page-title').textContent = TITLES[name][0];
+  el('page-sub').textContent = TITLES[name][1];
+  window.scrollTo(0, 0);
+  renderAll();
+}
+
+/* ---------- форма (шторка) ---------- */
+function openSheet() {
+  const d = new Date();
+  el('f-date').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  el('sheet').classList.add('open');
+}
+function closeSheet() {
+  el('sheet').classList.remove('open');
+  el('refuel-form').reset();
+}
+
+el('refuel-form').addEventListener('submit', async e => {
   e.preventDefault();
-  const liters = parseFloat($('#f-liters').value);
-  const km = parseFloat($('#f-km').value);
-  if (!(liters > 0) || !(km > 0)) { shake($('#f-liters')); return; }
-  const rec = {
-    id: crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2),
-    date: $('#f-date').value || new Date().toISOString().slice(0,10),
-    liters, km,
-    fuel: $('#f-fuel').value,
-    station: $('#f-station').value.trim()
-  };
-  await saveRecord(rec);
-  records = await getAllRecords();
-  form.reset();
-  initDate();
-  $('#preview-line').hidden = true;
-  toast('Заправка добавлена ✓');
-  render();
+  const liters = parseFloat(el('f-liters').value.replace(',', '.'));
+  const km = parseFloat(el('f-km').value.replace(',', '.'));
+  const date = el('f-date').value;
+  let ok = true;
+  const check = (id, cond) => { el(id).classList.toggle('err', !cond); if (!cond) ok = false; };
+  check('f-liters', isFinite(liters) && liters > 0);
+  check('f-km', isFinite(km) && km > 0);
+  check('f-date', !!date);
+  if (!ok) return;
+  await DB.add({ date, liters, km, fuel: el('f-fuel').value, station: el('f-station').value.trim() });
+  await loadAll();
+  renderAll();
+  closeSheet();
+  showToast('Заправка сохранена ✅');
+});
+['f-liters', 'f-km'].forEach(id => el(id).addEventListener('input', () => el(id).classList.remove('err')));
+
+/* ---------- настройки ---------- */
+el('save-tank').addEventListener('click', async () => {
+  const v = parseFloat(el('s-tank').value.replace(',', '.'));
+  if (isFinite(v) && v >= 5 && v <= 500) {
+    settings.tankVolume = v;
+    await DB.setSetting('tankVolume', v);
+    showToast('Объём бака сохранён');
+    renderAll();
+  } else {
+    el('s-tank').classList.add('err');
+    showToast('Введи объём от 5 до 500 л');
+  }
 });
 
-function shake(el){
-  el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake');
-}
-function initDate(){ $('#f-date').value = new Date().toISOString().slice(0,10); }
-$('#btn-empty-add').addEventListener('click', () => $('#f-liters').focus());
-
-/* ---------- Экспорт / импорт / бэкап ---------- */
-function download(name, text, type){
-  const blob = new Blob([text], { type });
+/* ---------- резервная копия ---------- */
+async function backupData() {
+  const data = { app: 'fuel-analyzer', records, settings: { tankVolume: settings.tankVolume }, exportedAt: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = name;
+  a.download = 'fuel-backup-' + new Date().toISOString().slice(0, 10) + '.json';
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  settings.lastBackup = Date.now();
+  await DB.setSetting('lastBackup', settings.lastBackup);
+  showToast('Копия сохранена в загрузки 💾');
+  renderSettings();
 }
 
-$('#btn-export').addEventListener('click', async () => {
-  if (!records.length) return toast('Сначала добавьте заправки');
-  let csv = '\uFEFFДата;Топливо;Литры;Км;Расход л/100км;АЗС\n';
-  sortedRecords().forEach(r => {
-    csv += [r.date, r.fuel || '', fmt(r.liters,2).replace(',','.'), r.km, fmt(cons(r),2).replace(',','.'), (r.station||'').replace(/;/g,',')].join(';') + '\n';
-  });
-  download('fuel-analyzer.csv', csv, 'text/csv');
-  toast('CSV сохранён ✓');
-});
-
-async function makeBackup(){
-  const data = {
-    app: 'fuel-analyzer', version: APP_VERSION,
-    exported: new Date().toISOString(),
-    tank,
-    records: sortedRecords()
-  };
-  await setSetting('lastBackup', Date.now());
-  download(`fuel-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(data, null, 2), 'application/json');
-  toast('Копия сохранена ✓');
-  renderBackupMeta();
-}
-
-$('#btn-backup-save').addEventListener('click', makeBackup);
-$('#btn-backup-load').addEventListener('click', () => $('#import-file').click());
-$('#btn-import').addEventListener('click', () => $('#import-file').click());
-
-$('#import-file').addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
+function restoreData(file) {
   const reader = new FileReader();
   reader.onload = async () => {
     try {
       const data = JSON.parse(reader.result);
-      if (!Array.isArray(data.records)) throw new Error('bad');
-      let added = 0;
+      if (!data || !Array.isArray(data.records)) throw new Error('bad format');
+      for (const r of records) await DB.del(r.id);
       for (const r of data.records) {
-        if (r && r.date && r.liters > 0 && r.km > 0) {
-          r.id = r.id || (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2));
-          await saveRecord(r);
-          added++;
+        if (r && isFinite(+r.liters) && isFinite(+r.km) && r.date) {
+          await DB.add({ date: r.date, liters: +r.liters, km: +r.km, station: r.station || '', fuel: r.fuel || '' });
         }
       }
-      if (data.tank) { tank = data.tank; await setSetting('tank', tank); }
-      records = await getAllRecords();
-      toast(`Восстановлено ${added} заправок ✓`);
-      render();
-    } catch(err) { toast('Не удалось прочитать файл 😕'); }
+      if (data.settings && isFinite(+data.settings.tankVolume) && +data.settings.tankVolume > 0) {
+        settings.tankVolume = +data.settings.tankVolume;
+        await DB.setSetting('tankVolume', settings.tankVolume);
+      }
+      settings.lastBackup = Date.now();
+      await DB.setSetting('lastBackup', settings.lastBackup);
+      await loadAll();
+      renderAll();
+      showToast('Данные восстановлены ✅');
+    } catch (e) {
+      showToast('Не удалось прочитать файл копии');
+    }
   };
   reader.readAsText(file);
-  e.target.value = '';
-});
+}
 
-async function renderBackupMeta(){
-  const last = await getSetting('lastBackup', 0);
-  const meta = $('#backup-meta');
-  let msg = '';
-  if (last) {
-    const days = Math.round((Date.now() - last)/864e5);
-    msg = `Последняя копия: ${days === 0 ? 'сегодня' : days + ' дн. назад'}`;
-    if (records.length >= 3 && days >= 14) msg += ' · рекомендую обновить';
-  } else if (records.length >= 3) {
-    msg = 'Копии ещё не было — сохраните первую';
+function exportCsv() {
+  const rows = [['Дата', 'Литры', 'Км', 'л/100км', 'Топливо', 'АЗС']];
+  valid(records).forEach(r => rows.push([r.date, r.liters, r.km, (r.liters / r.km * 100).toFixed(2), r.fuel || '', r.station || '']));
+  const csv = '\uFEFF' + rows.map(r => r.join(';')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'fuel-history.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  showToast('CSV скачан');
+}
+
+/* ---------- напоминание о копии ---------- */
+function checkBackupReminder() {
+  if (reminderShown || !records.length) return;
+  const stale = !settings.lastBackup || Date.now() - settings.lastBackup > 14 * 86400000;
+  if (stale) {
+    reminderShown = true;
+    setTimeout(() => showToast('Прошло время без резервной копии — сохрани её в настройках'), 1500);
   }
-  meta.textContent = msg;
 }
 
-/* ---------- Автообновление ---------- */
-async function checkVersion(){
-  try {
-    const r = await fetch('app-version.json?ts=' + Date.now());
-    const j = await r.json();
-    if (j.version && j.version !== APP_VERSION) {
-      toast('Обновляем до новой версии…');
-      if (navigator.serviceWorker) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) { await reg.update(); }
-      }
-      caches.keys().then(ks => Promise.all(ks.map(k => k !== 'fuel-analyzer-v6' ? caches.delete(k) : null)))
-        .finally(() => setTimeout(() => location.reload(), 900));
-    }
-  } catch(e){}
-}
+/* ---------- init ---------- */
+el('fab').addEventListener('click', openSheet);
+el('sheet-cancel').addEventListener('click', closeSheet);
+el('sheet-backdrop').addEventListener('click', closeSheet);
+el('btn-backup').addEventListener('click', backupData);
+el('file-restore').addEventListener('change', e => { if (e.target.files[0]) restoreData(e.target.files[0]); });
+el('btn-csv').addEventListener('click', exportCsv);
+document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.view)));
 
-/* ---------- Старт ---------- */
-(async function start(){
-  await initStore();
-  tank = await getSetting('tank', 50);
-  records = await getAllRecords();
-  initDate();
-  render();
+(async function init() {
+  if (navigator.storage && navigator.storage.persist) {
+    try { await navigator.storage.persist(); } catch (e) {}
+  }
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js');
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (checkVersion.reloaded) return; checkVersion.reloaded = true;
-      setTimeout(() => location.reload(), 400);
-    });
-    navigator.serviceWorker.ready.then(() => checkVersion());
+    try { await navigator.serviceWorker.register('sw.js'); } catch (e) {}
   }
+  await DB.open();
+  await migrateOld();
+  await loadAll();
+  renderAll();
+  checkVersion();
+  checkBackupReminder();
 })();
