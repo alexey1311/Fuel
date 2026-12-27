@@ -1,49 +1,67 @@
-
-var CACHE = 'fuel-analyzer-v9';
-var ASSETS = [
+const CACHE = 'fuel-v11';
+const CORE = [
   './',
   'index.html',
   'style.css',
   'app.js',
   'manifest.json',
-  'sw.js',
+  'app-version.json',
   'icon-192.png',
   'icon-512.png'
 ];
 
-self.addEventListener('install', function (e) {
+self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); })
+    caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())
   );
 });
 
-self.addEventListener('activate', function (e) {
+self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); })
-      .then(function () { return self.clients.claim(); })
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('fetch', function (e) {
-  var req = e.request;
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
   if (req.method !== 'GET') return;
-  var url = new URL(req.url);
-  if (url.origin !== location.origin) return;
-  e.respondWith((async function () {
-    var cache = await caches.open(CACHE);
-    try {
-      var fresh = await fetch(req);
-      if (fresh && fresh.ok) cache.put(req, fresh.clone());
-      return fresh;
-    } catch (err) {
-      var cached = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
-      if (cached) return cached;
-      if (req.mode === 'navigate') {
-        var idx = await cache.match('index.html');
-        if (idx) return idx;
-      }
-      throw err;
-    }
-  })());
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  const file = url.pathname.split('/').pop() || 'index.html';
+  const netFirst =
+    req.mode === 'navigate' ||
+    file.endsWith('.html') ||
+    file.endsWith('.css') ||
+    file.endsWith('.js') ||
+    file === 'app-version.json';
+
+  if (netFirst) {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy));
+          return res;
+        })
+        .catch(() =>
+          caches.match(req).then((r) => r || caches.match('index.html'))
+        )
+    );
+  } else {
+    e.respondWith(
+      caches.match(req).then((r) => {
+        const fetched = fetch(req)
+          .then((res) => {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+            return res;
+          })
+          .catch(() => r);
+        return r || fetched;
+      })
+    );
+  }
 });

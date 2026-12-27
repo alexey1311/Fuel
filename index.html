@@ -1,138 +1,178 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Анализатор заправок</title>
+<meta name="apple-mobile-web-app-title" content="Заправки">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<title>Заправки — анализ расхода</title>
 <link rel="stylesheet" href="style.css">
+<script>window.APP_VERSION='11.0.0';</script>
 </head>
 <body>
+
 <header class="app-header">
-  <div class="header-top">
-    <span class="header-crumb">Заправки</span>
-    <button id="btnCsvTop" class="icon-btn" title="Экспорт CSV" aria-label="Экспорт CSV">⇩</button>
+  <div class="header-sub">Заправки</div>
+  <div class="header-row">
+    <h1 id="pageTitle">Обзор</h1>
+    <button type="button" class="csv-btn" id="exportCsvBtn">CSV</button>
   </div>
-  <h1 class="page-title" id="pageTitle">Обзор</h1>
 </header>
 
-<main>
-  <section id="tab-overview" class="tab active">
-    <div class="card">
+<main id="main">
+
+  <section id="tab-overview" class="tab-panel active">
+    <div class="card stats-card">
       <div class="stats-grid">
-        <div class="stat"><b id="st-avg">—</b><span>л/100км, средний</span></div>
-        <div class="stat"><b id="st-last">—</b><span>последний бак</span></div>
-        <div class="stat"><b id="st-best">—</b><span>лучший бак</span></div>
-        <div class="stat"><b id="st-liters">—</b><span>литров всего</span></div>
+        <div class="stat">
+          <div class="stat-value" id="stAvg">—</div>
+          <div class="stat-label">л/100км, средний</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value" id="stLast">—</div>
+          <div class="stat-label">последний бак</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value" id="stBest">—</div>
+          <div class="stat-label">лучший бак</div>
+        </div>
+        <div class="stat">
+          <div class="stat-value" id="stTotalL">—</div>
+          <div class="stat-label">литров всего</div>
+        </div>
       </div>
     </div>
-    <div class="card ring-card">
-      <svg class="ring" viewBox="0 0 120 120">
-        <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
-        <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"></circle>
-        <text class="ring-num" id="ringNum" x="60" y="60" text-anchor="middle">—</text>
-        <text class="ring-sub" x="60" y="78" text-anchor="middle">л/100км</text>
-      </svg>
-      <div class="ring-label" id="ringLabel">Добавьте первую заправку</div>
+
+    <div class="card" id="ringCard">
+      <div class="ring-wrap">
+        <div class="ring-holder">
+          <svg viewBox="0 0 120 120" class="ring-svg">
+            <circle cx="60" cy="60" r="45" class="ring-bg"/>
+            <circle cx="60" cy="60" r="45" class="ring-fg" id="ringFg"/>
+          </svg>
+          <div class="ring-center">
+            <div class="ring-value" id="ringValue">—</div>
+            <div class="ring-unit">л/100км</div>
+          </div>
+        </div>
+        <div class="ring-text" id="ringText"></div>
+      </div>
     </div>
+
     <div class="card">
-      <h2>Расход по бакам</h2>
-      <div id="chart" class="chart"></div>
-      <div id="chartTip" class="chart-tip"></div>
-      <p class="hint">Столбец — один бак. Нажмите, чтобы увидеть детали.</p>
+      <h2 class="card-title">Расход по бакам</h2>
+      <div class="chart" id="chart"></div>
+      <div class="chart-detail" id="chartDetail"></div>
+      <p class="caption">Столбец — один бак. Нажми, чтобы увидеть детали.</p>
+    </div>
+
+    <div class="card empty-card" id="overviewEmpty" hidden>
+      <p>Добавь минимум две заправки — и здесь появится статистика, кольцо расхода и график.</p>
     </div>
   </section>
 
-  <section id="tab-history" class="tab">
+  <section id="tab-history" class="tab-panel">
     <div class="card">
-      <h2>История заправок</h2>
       <div id="historyList"></div>
+      <p class="caption" id="historyEmpty" hidden>Пока пусто. Нажми «+», чтобы добавить первую заправку.</p>
     </div>
   </section>
 
-  <section id="tab-analysis" class="tab">
+  <section id="tab-analysis" class="tab-panel">
     <div class="card">
-      <h2>Умный анализ <span class="ml-badge">ML</span></h2>
-      <div id="insights"><div class="empty">Добавьте минимум 3 заправки — и здесь появятся выводы</div></div>
+      <div class="ml-badge">ML</div>
+      <h2 class="card-title">Умный анализ</h2>
+      <p class="caption" id="mlNote">Всё считается прямо на устройстве.</p>
+      <div id="insightsList"></div>
+      <p class="caption" id="analysisEmpty" hidden>Нужно минимум 3 заправки, чтобы обучить модель и дать прогнозы.</p>
     </div>
   </section>
 
-  <section id="tab-settings" class="tab">
+  <section id="tab-settings" class="tab-panel">
     <div class="card">
-      <h2>Автомобиль</h2>
-      <div class="field">
-        <label for="set-tank">Объём бака, л</label>
-        <input id="set-tank" type="text" inputmode="decimal" placeholder="50" autocomplete="off">
-      </div>
-      <button class="btn secondary" id="btnSaveTank" type="button">Сохранить</button>
+      <h2 class="card-title">Объём бака</h2>
+      <label class="field">
+        <span class="field-label">Литров</span>
+        <input type="text" inputmode="decimal" id="sTank" placeholder="50" autocomplete="off">
+      </label>
+      <p class="caption">Нужен для прогноза запаса хода.</p>
     </div>
+
     <div class="card">
-      <h2>Данные</h2>
-      <button class="btn" id="btnBackup" type="button">Сохранить копию</button>
-      <button class="btn secondary" id="btnRestore" type="button">Восстановить из копии</button>
-      <button class="btn secondary" id="btnCsv" type="button">Экспорт в CSV</button>
-      <p class="hint" id="backupHint">Данные хранятся только на этом устройстве. Советую сохранять копию раз в пару недель.</p>
-      <input type="file" id="fileRestore" accept=".json,application/json" hidden>
+      <h2 class="card-title">Резервные копии</h2>
+      <button type="button" class="secondary-btn" id="backupBtn">Сохранить копию</button>
+      <button type="button" class="secondary-btn" id="restoreBtn">Восстановить из копии</button>
+      <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+      <p class="caption">Копия — файл в загрузках. Если данные сайта сотрутся, просто открой копию через «Восстановить».</p>
+      <p class="caption" id="lastBackupNote"></p>
     </div>
+
     <div class="card">
-      <h2>Опасная зона</h2>
-      <button class="btn danger" id="btnWipe" type="button">Удалить все данные</button>
+      <h2 class="card-title">Данные</h2>
+      <p class="caption" id="dataCount"></p>
+      <button type="button" class="danger-btn" id="clearAllBtn">Удалить все данные</button>
     </div>
-    <p class="hint">Версия <span id="verText"></span></p>
+
+    <p class="footer-note" id="versionNote"></p>
   </section>
+
 </main>
 
-<button id="fab" class="fab" aria-label="Добавить заправку">+</button>
-
-<nav class="tabbar">
-  <button data-tab="overview" class="active" type="button"><span class="tab-ico">📊</span><span class="tab-cap">Обзор</span></button>
-  <button data-tab="history" type="button"><span class="tab-ico">🗒</span><span class="tab-cap">История</span></button>
-  <button data-tab="analysis" type="button"><span class="tab-ico">🧠</span><span class="tab-cap">Анализ</span></button>
-  <button data-tab="settings" type="button"><span class="tab-ico">⚙️</span><span class="tab-cap">Настройки</span></button>
+<nav class="tabbar" id="tabbar">
+  <button type="button" class="tab active" data-tab="overview"><span class="tab-icon">📊</span><span class="tab-label">Обзор</span></button>
+  <button type="button" class="tab" data-tab="history"><span class="tab-icon">🗒</span><span class="tab-label">История</span></button>
+  <button type="button" class="tab" data-tab="analysis"><span class="tab-icon">🧠</span><span class="tab-label">Анализ</span></button>
+  <button type="button" class="tab" data-tab="settings"><span class="tab-icon">⚙️</span><span class="tab-label">Настройки</span></button>
 </nav>
 
-<div class="sheet-backdrop" id="backdrop"></div>
-<div class="sheet" id="sheet">
-  <div class="sheet-grab"></div>
-  <h2>Новая заправка</h2>
-  <form id="form-add" novalidate>
-    <div class="field">
-      <label for="f-date">Дата</label>
-      <input id="f-date" type="date">
-      <div class="err">Укажите дату</div>
+<button type="button" class="fab" id="addBtn" aria-label="Добавить заправку">+</button>
+
+<div class="sheet-overlay" id="sheetOverlay" hidden>
+  <div class="sheet" role="dialog" aria-label="Новая заправка">
+    <div class="sheet-handle"></div>
+    <h2 class="sheet-title">Новая заправка</h2>
+
+    <label class="field">
+      <span class="field-label">Дата</span>
+      <input type="date" id="fDate">
+    </label>
+
+    <div class="row2">
+      <label class="field">
+        <span class="field-label">Литров залил</span>
+        <input type="text" inputmode="decimal" id="fLiters" placeholder="например 42,5" autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="field-label">Проехал, км</span>
+        <input type="text" inputmode="decimal" id="fKm" placeholder="например 510" autocomplete="off">
+      </label>
     </div>
-    <div class="form-row">
-      <div class="field">
-        <label for="f-liters">Литров залил</label>
-        <input id="f-liters" type="text" inputmode="decimal" placeholder="42,5" autocomplete="off">
-        <div class="err">Например 42,5</div>
-      </div>
-      <div class="field">
-        <label for="f-km">Проехал, км</label>
-        <input id="f-km" type="text" inputmode="decimal" placeholder="510" autocomplete="off">
-        <div class="err">Например 510</div>
-      </div>
+
+    <div class="row2">
+      <label class="field">
+        <span class="field-label">Топливо</span>
+        <input type="text" id="fFuel" placeholder="ДТ, АИ-95…" autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="field-label">АЗС</span>
+        <input type="text" id="fStation" placeholder="необязательно" autocomplete="off">
+      </label>
     </div>
-    <div class="form-row">
-      <div class="field">
-        <label for="f-fuel">Топливо</label>
-        <select id="f-fuel"></select>
-      </div>
-      <div class="field">
-        <label for="f-station">АЗС</label>
-        <input id="f-station" type="text" placeholder="необязательно" autocomplete="off">
-      </div>
-    </div>
-    <div class="form-preview" id="form-preview">Заполните литры и километры</div>
-    <button type="submit" class="btn">Добавить заправку</button>
-  </form>
+
+    <div class="preview" id="fPreview"></div>
+    <div class="form-error" id="formError"></div>
+
+    <button type="button" class="primary-btn" id="saveBtn">Добавить заправку</button>
+  </div>
 </div>
 
-<div id="toast"></div>
+<div class="toast" id="toast" hidden></div>
+
 <script src="app.js"></script>
 </body>
 </html>
